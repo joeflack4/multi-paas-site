@@ -46,6 +46,6 @@ Our private app, where a person reads the requests. It's a separate service, and
 - An invitation's token is after the `#` of its link, so a browser never sends it in an address, and no log gets it. A small script puts it into the form. Without JavaScript, the person pastes the code.
 - A request that is sent slowly is ended: 10 seconds for the headers, 15 for all.
 - In production the server doesn't start without its address, secret and `TRUST_PROXY` (on localhost the secret may be left out). A misspelled setting is an error.
-- Sessions: a secure, HTTP-only cookie, for 7 days. We don't keep addresses or browser names.
+- Sessions: a secure, HTTP-only cookie, for 7 days. We don't keep addresses or browser names in the database. Google's own request log does, for 30 days.
 - No secrets, tokens, emails or form text in the logs.
 - Hidden from search engines until `SEARCH_ENGINES=allow`.
