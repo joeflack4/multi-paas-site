@@ -56,4 +56,39 @@ describe('settings', () => {
       expect(message).not.toContain('SECRET123')
     }
   })
+
+  const production = { ...base, NODE_ENV: 'production', TRUST_PROXY: 'false' }
+
+  it('asks for the address and the secret in production', () => {
+    const message = failure(production)
+    for (const name of ['APP_URL', 'AUTH_SECRET']) expect(message).toContain(name)
+    expect(failure({ ...production, APP_URL: 'https://site.example' })).toContain('AUTH_SECRET')
+    // As the image is tried in CI
+    expect(loadConfig({ ...production, APP_URL: 'http://localhost:8080' }).appUrl).toBe('http://localhost:8080')
+    expect(loadConfig({ ...hosted, NODE_ENV: 'production', TRUST_PROXY: 'true' }).trustProxy).toBe(true)
+  })
+
+  it('asks in production whether there is a proxy', () => {
+    const { TRUST_PROXY, ...unsaid } = { ...production, ...hosted }
+    expect(failure(unsaid)).toContain('TRUST_PROXY')
+  })
+
+  it.each([
+    ['TRUST_PROXY', 'TRUE'],
+    ['TRUST_PROXY', '1'],
+    ['TRUST_PROXY', ' true'],
+    ['SEARCH_ENGINES', 'true'],
+    ['SEARCH_ENGINES', 'Allow'],
+    ['ALLOW_LIVE_PAYMENTS', 'yes'],
+  ])('refuses %s=%s, anywhere', (name, value) => {
+    expect(failure({ ...base, [name]: value })).toContain(name)
+  })
+
+  it('accepts the documented values, and empty ones', () => {
+    for (const value of ['', 'false']) {
+      expect(loadConfig({ ...base, TRUST_PROXY: value, ALLOW_LIVE_PAYMENTS: value }).trustProxy).toBe(false)
+    }
+    expect(loadConfig({ ...base, SEARCH_ENGINES: '' }).searchEngines).toBe(false)
+    expect(loadConfig({ ...base, SEARCH_ENGINES: 'allow' }).searchEngines).toBe(true)
+  })
 })

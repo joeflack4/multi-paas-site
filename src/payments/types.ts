@@ -1,8 +1,11 @@
 import type Stripe from 'stripe'
-import type { Db } from '../db.js'
 import type { Plan } from '../plans.js'
 
 export type Mode = 'standin' | 'test' | 'live'
+
+export class CheckoutBusy extends Error {
+  name = 'CheckoutBusy'
+}
 
 export interface Subscription {
   id: string
@@ -22,7 +25,7 @@ export interface Payments {
   /** Throws unless the signature is right for these exact bytes */
   readEvent(rawBody: string | Buffer, signature: string): Stripe.Event
   /** As it is now */
-  getSubscription(id: string, db?: Db): Promise<Subscription>
+  getSubscription(id: string): Promise<Subscription>
 }
 
 /** Statuses that a second subscription must not be added to */

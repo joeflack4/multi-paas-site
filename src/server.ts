@@ -14,7 +14,13 @@ export async function start(env: Record<string, string | undefined>) {
   await migrate(pool)
   const link = createControlLink(pool, config)
   const app = createApp({ config, pool, payments: createPayments(config, pool), link })
-  const server = serve({ fetch: app.fetch, port: config.port, hostname: '0.0.0.0' })
+  const server = serve({
+    fetch: app.fetch,
+    port: config.port,
+    hostname: '0.0.0.0',
+    // A request that is sent slowly is ended, not held open
+    serverOptions: { headersTimeout: 10_000, requestTimeout: 15_000, connectionsCheckingInterval: 1000 },
+  })
   await new Promise<void>((resolve, reject) => server.once('listening', resolve).once('error', reject))
 
   link.start()

@@ -31,6 +31,6 @@ export async function setOpenCheckout(db: Db, userId: string, mode: Mode, checko
   ])
 }
 
-/** One checkout at a time for each account. Use only the given connection inside. */
+/** For the stand-in: one checkout at a time for each account. Use only the given connection inside. */
 export const lockAccount = (db: Db, userId: string) =>
   db.query('select pg_advisory_xact_lock(hashtext($1))', [`checkout:${userId}`])

@@ -1,8 +1,9 @@
 import type Stripe from 'stripe'
-import { transaction, type Pool } from '../db.js'
+import type { Pool } from '../db.js'
+import { releaseLease, tryLease } from '../leases.js'
 import { PLANS, findPlan, type Plan } from '../plans.js'
-import { findCustomer, lockAccount, saveCustomer, setOpenCheckout } from './customers.js'
-import { lookupKey, ONGOING, type Payments, type Subscription } from './types.js'
+import { findCustomer, saveCustomer, setOpenCheckout } from './customers.js'
+import { CheckoutBusy, lookupKey, ONGOING, type Payments, type Subscription } from './types.js'
 
 /** The parts of the Stripe client that we use */
 export interface StripeClient {
@@ -16,6 +17,9 @@ export interface StripeClient {
   }
   webhooks: Pick<Stripe['webhooks'], 'constructEvent'>
 }
+
+// Longer than a checkout can take: 5 calls to Stripe, each at most two tries of 8 seconds
+const LEASE_SECONDS = 150
 
 export class PriceMismatch extends Error {
   name = 'PriceMismatch'
@@ -78,47 +82,55 @@ export function createStripePayments(options: {
     return price
   }
 
+  async function checkout({ userId, email, plan }: Parameters<Payments['startCheckout']>[0]) {
+    let customer = await findCustomer(pool, userId, mode)
+    if (!customer) {
+      // No fixed idempotency key: Stripe would repeat a saved error for a day. A lost answer
+      // leaves an unused, empty customer in Stripe, which is harmless
+      const created = await client.customers.create({ email, metadata: { user_id: userId } })
+      customer = await saveCustomer(pool, userId, mode, created.id)
+    }
+
+    // Close the earlier page first. If it was paid just now, the list below shows that.
+    if (customer.openCheckoutId) {
+      try {
+        await client.checkout.sessions.expire(customer.openCheckoutId)
+      } catch (error) {
+        // Stripe's answer for a page that is already expired or complete
+        if ((error as { type?: string }).type !== 'StripeInvalidRequestError') throw error
+      }
+    }
+    // Ask Stripe, not our table: a payment's message may not have arrived yet
+    const existing = await client.subscriptions.list({ customer: customer.customerId, status: 'all', limit: 100 })
+    if (existing.data.some((entry) => ONGOING.includes(entry.status))) return portalFor(customer.customerId)
+
+    const price = await priceFor(plan)
+    const session = await client.checkout.sessions.create({
+      mode: 'subscription',
+      customer: customer.customerId,
+      line_items: [{ price: price.id, quantity: 1 }],
+      client_reference_id: userId,
+      success_url: `${appUrl}/account/plan?from=checkout`,
+      cancel_url: `${appUrl}/account/plan?from=cancelled`,
+    })
+    if (!session.url) throw new Error('Stripe gave no checkout address')
+    await setOpenCheckout(pool, userId, mode, session.id)
+    return session.url
+  }
+
   return {
     mode,
 
-    startCheckout({ userId, email, plan }) {
-      return transaction(pool, async (db) => {
-        await lockAccount(db, userId)
-        let customer = await findCustomer(db, userId, mode)
-        if (!customer) {
-          const created = await client.customers.create(
-            { email, metadata: { user_id: userId } },
-            { idempotencyKey: `multipaas-customer-${mode}-${userId}` },
-          )
-          customer = await saveCustomer(db, userId, mode, created.id)
-        }
-
-        // Close the earlier page first. If it was paid just now, the list below shows that.
-        if (customer.openCheckoutId) {
-          try {
-            await client.checkout.sessions.expire(customer.openCheckoutId)
-          } catch (error) {
-            // Stripe's answer for a page that is already expired or complete
-            if ((error as { type?: string }).type !== 'StripeInvalidRequestError') throw error
-          }
-        }
-        // Ask Stripe, not our table: a payment's message may not have arrived yet
-        const existing = await client.subscriptions.list({ customer: customer.customerId, status: 'all', limit: 100 })
-        if (existing.data.some((entry) => ONGOING.includes(entry.status))) return portalFor(customer.customerId)
-
-        const price = await priceFor(plan)
-        const session = await client.checkout.sessions.create({
-          mode: 'subscription',
-          customer: customer.customerId,
-          line_items: [{ price: price.id, quantity: 1 }],
-          client_reference_id: userId,
-          success_url: `${appUrl}/account/plan?from=checkout`,
-          cancel_url: `${appUrl}/account/plan?from=cancelled`,
-        })
-        if (!session.url) throw new Error('Stripe gave no checkout address')
-        await setOpenCheckout(db, userId, mode, session.id)
-        return session.url
-      })
+    /** One checkout at a time for each account */
+    async startCheckout(order) {
+      const key = `checkout:${mode}:${order.userId}`
+      const token = await tryLease(pool, key, LEASE_SECONDS)
+      if (!token) throw new CheckoutBusy('Busy')
+      try {
+        return await checkout(order)
+      } finally {
+        await releaseLease(pool, key, token)
+      }
     },
 
     async portalUrl(userId) {

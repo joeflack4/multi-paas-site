@@ -6,6 +6,31 @@ export const PASSWORD_MIN = 10
 export const PASSWORD_MAX = 128
 const SEVEN_DAYS = 7 * 24 * 60 * 60
 
+// A password hash keeps one of Node's 4 worker threads busy, and files need them too
+const HASHING = 2
+const WAITING = 20
+let running = 0
+const queue: (() => void)[] = []
+
+export class TooBusy extends Error {
+  name = 'TooBusy'
+}
+
+/** Runs the work when it's its turn, or throws TooBusy at once when too many wait */
+export async function hashing<T>(work: () => Promise<T>) {
+  if (running < HASHING) running++
+  else if (queue.length < WAITING) await new Promise<void>((resolve) => queue.push(resolve))
+  else throw new TooBusy('Busy')
+  try {
+    return await work()
+  } finally {
+    // The turn goes straight to the next one
+    const next = queue.shift()
+    if (next) next()
+    else running--
+  }
+}
+
 function create(pool: Pool, config: Config) {
   return betterAuth({
     database: pool,
@@ -43,7 +68,8 @@ export function createAuth(pool: Pool, config: Config) {
     /** The new cookies, or null when the email or password is wrong */
     async signIn(email: string, password: string) {
       try {
-        const { headers } = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true })
+        const body = { email, password }
+        const { headers } = await hashing(() => auth.api.signInEmail({ body, returnHeaders: true }))
         return headers.getSetCookie()
       } catch (error) {
         if (error instanceof APIError && error.statusCode < 500) return null
@@ -52,7 +78,7 @@ export function createAuth(pool: Pool, config: Config) {
     },
     async signUp(email: string, password: string) {
       const body = { email, password, name: '' }
-      const { headers, response } = await auth.api.signUpEmail({ body, returnHeaders: true })
+      const { headers, response } = await hashing(() => auth.api.signUpEmail({ body, returnHeaders: true }))
       return { cookies: headers.getSetCookie(), userId: response.user.id }
     },
     async signOut(cookie: string | undefined) {

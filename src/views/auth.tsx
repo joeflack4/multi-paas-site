@@ -22,7 +22,8 @@ export const SignIn = ({ page, errors, email }: { page: Page; errors: FormErrors
 )
 
 export const SignUp = ({ page, errors, invite }: { page: Page; errors: FormErrors; invite: { token: string; email: string } | null }) => (
-  <Layout page={page} title="Create your account">
+  // The script takes the token from after the # of the link. Not after an error: it would send it again
+  <Layout page={page} title="Create your account" script={invite || errors.form ? undefined : '/static/invite.js'}>
     <div class="wrap form-page">
       {invite ? (
         <>
@@ -47,17 +48,17 @@ export const SignUp = ({ page, errors, invite }: { page: Page; errors: FormError
       ) : (
         <>
           <h1>You need an invitation</h1>
-          <div class="card form">
+          <form class="card form" method="post" action="/sign-up/open">
             <FormError errors={errors} />
-            <p>
-              This link has no valid invitation. It may be incomplete, already used or too old. Accounts are by invitation
-              only.
-            </p>
-            <p class="actions">
-              <a class="button" href="/#contact">Talk to us</a>
-              <a class="button button-quiet" href="/sign-in">Sign in</a>
-            </p>
-          </div>
+            <p>Accounts are by invitation only. If you have one, paste its code here.</p>
+            <Field name="invite" label="Invitation code" errors={errors}>
+              <input type="text" autocomplete="off" spellcheck={false} required {...fieldAttrs('invite', errors)} />
+            </Field>
+            <button class="button" type="submit">Continue</button>
+          </form>
+          <p class="muted">
+            No code? <a href="/#contact">Talk to us</a>. Have an account? <a href="/sign-in">Sign in</a>.
+          </p>
         </>
       )}
     </div>
