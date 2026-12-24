@@ -4,6 +4,7 @@ import Stripe from 'stripe'
 import { inject, expect } from 'vitest'
 import { createApp } from '../src/app.js'
 import { loadConfig } from '../src/config.js'
+import { createControlLink } from '../src/control/link.js'
 import { createPool, migrate, type Pool } from '../src/db.js'
 import { createInvite } from '../src/invites.js'
 import { createPayments } from '../src/payments/index.js'
@@ -41,7 +42,10 @@ export function testApp(
   const { pool } = database
   const payments = makePayments?.(pool) ?? createPayments(config, pool)
   const logs: string[] = []
-  const app = createApp({ config, pool, payments, log: (line) => logs.push(line) })
+  const log = (line: string) => logs.push(line)
+  // A new one remembers nothing: not that Control was down, nor when a page last sent
+  const link = createControlLink(pool, config, log)
+  const app = createApp({ config, pool, payments, log, link })
 
   function request(method: string, path: string, options: Send = {}, body?: string, type?: string) {
     const headers = new Headers(options.headers)
@@ -65,7 +69,7 @@ export function testApp(
     return { email, cookie: cookieOf(response), id: rows[0]!.id }
   }
 
-  return { app, config, pool, payments, logs, request, get, post, signUp }
+  return { app, config, pool, payments, link, logs, request, get, post, signUp }
 }
 
 export const cookieOf = (response: Response) =>
@@ -80,6 +84,7 @@ export const nodeForm = (fields: Record<string, string> = {}) => ({
   purpose: 'Answer questions about our orders',
   expected_use: 'small',
   data_location: 'us',
+  sensitive_data: 'none',
   ...fields,
 })
 

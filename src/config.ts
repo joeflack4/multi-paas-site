@@ -1,4 +1,6 @@
+import { createPrivateKey } from 'node:crypto'
 import { z } from 'zod'
+import type { Signer } from './control/sign.js'
 
 export interface Config {
   /** The origin, without a path or a final slash */
@@ -12,6 +14,8 @@ export interface Config {
   contactUrl: string | null
   searchEngines: boolean
   trustProxy: boolean
+  /** MultiPaaS Control. Null: not connected, and what it should be told waits */
+  control: (Signer & { url: string }) | null
 }
 
 const DEV_SECRET = 'local-development-only-secret-not-for-anywhere-else'
@@ -29,9 +33,24 @@ const schema = z.object({
   CONTACT_URL: optional,
   SEARCH_ENGINES: optional,
   TRUST_PROXY: optional,
+  CONTROL_URL: optional,
+  CONTROL_SIGNING_KEY: optional,
+  CONTROL_KEY_ID: optional,
 })
 
 const parseUrl = (value: string) => (URL.canParse(value) ? new URL(value) : null)
+const isLocal = (url: URL) => url.hostname === 'localhost' || url.hostname === '127.0.0.1'
+
+/** An Ed25519 private key as base64 of PKCS#8 DER, else null */
+function signingKey(value: string) {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return null
+  try {
+    const key = createPrivateKey({ key: Buffer.from(value, 'base64'), format: 'der', type: 'pkcs8' })
+    return key.asymmetricKeyType === 'ed25519' ? key : null
+  } catch {
+    return null
+  }
+}
 
 // No message here may repeat a value: some of them are secrets.
 export function loadConfig(env: Record<string, string | undefined>): Config {
@@ -39,7 +58,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   const problems: string[] = []
 
   const url = parseUrl(vars.APP_URL ?? 'http://localhost:3300')
-  const local = url?.hostname === 'localhost' || url?.hostname === '127.0.0.1'
+  const local = url !== null && isLocal(url)
   if (!url || !['http:', 'https:'].includes(url.protocol)) problems.push('APP_URL must be an http or https address')
   else {
     if (url.protocol !== 'https:' && !local) problems.push('APP_URL must use https, except on localhost')
@@ -75,6 +94,24 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     problems.push('CONTACT_URL must start with mailto: or https:')
   }
 
+  const { CONTROL_URL: controlUrl, CONTROL_SIGNING_KEY: controlKey, CONTROL_KEY_ID: keyId } = vars
+  let control: Config['control'] = null
+  if (controlUrl || controlKey || keyId) {
+    if (!controlUrl || !controlKey || !keyId) {
+      problems.push('Set all of CONTROL_URL, CONTROL_SIGNING_KEY and CONTROL_KEY_ID, or none')
+    }
+    const to = controlUrl ? parseUrl(controlUrl) : null
+    const safe = to && (to.protocol === 'https:' || (to.protocol === 'http:' && isLocal(to)))
+    const bare = to && to.pathname === '/' && !to.search && !to.hash && !to.username && !to.password
+    if (controlUrl && !(safe && bare)) {
+      problems.push('CONTROL_URL must be only an https address (http on localhost), without a path or query')
+    }
+    const key = controlKey ? signingKey(controlKey) : null
+    if (controlKey && !key) problems.push('CONTROL_SIGNING_KEY must be an Ed25519 private key, PKCS#8 DER in base64')
+    if (keyId && !/^[\w.-]{1,64}$/.test(keyId)) problems.push('CONTROL_KEY_ID must be up to 64 letters, digits, . _ or -')
+    if (to && key && keyId) control = { url: to.origin, key, keyId }
+  }
+
   if (problems.length) throw new Error(`Settings are wrong:\n- ${problems.join('\n- ')}`)
 
   return {
@@ -88,5 +125,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     contactUrl: contact ?? null,
     searchEngines: vars.SEARCH_ENGINES === 'allow',
     trustProxy: vars.TRUST_PROXY === 'true',
+    control,
   }
 }

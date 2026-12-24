@@ -51,8 +51,9 @@ export function createAuth(pool: Pool, config: Config) {
       }
     },
     async signUp(email: string, password: string) {
-      const { headers } = await auth.api.signUpEmail({ body: { email, password, name: '' }, returnHeaders: true })
-      return headers.getSetCookie()
+      const body = { email, password, name: '' }
+      const { headers, response } = await auth.api.signUpEmail({ body, returnHeaders: true })
+      return { cookies: headers.getSetCookie(), userId: response.user.id }
     },
     async signOut(cookie: string | undefined) {
       const { headers } = await auth.api.signOut({ headers: only(cookie), returnHeaders: true })

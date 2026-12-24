@@ -15,6 +15,7 @@
     "test": "vitest run",
     "invite": "tsx scripts/invite.ts",
     "requests": "tsx scripts/requests.ts",
+    "control:key": "tsx scripts/control-key.ts",
     "stripe:setup": "tsx scripts/stripe-setup.ts"
   },
   "dependencies": {

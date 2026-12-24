@@ -24,7 +24,8 @@ npm run invite -- you@example.com
 | Command | Does |
 |---|---|
 | `npm run requests` | Shows the node requests |
-| `npm run requests -- <id> in_review "We're reading it"` | Moves one along: `received`, `in_review`, `setting_up`, `ready` or `declined`. The client sees the note |
+| `npm run requests -- <id> in_review "We're reading it"` | Moves one along: `received`, `in_review`, `needs_customer`, `setting_up`, `ready`, `declined` or `cancelled`. The client sees the note. Changes nothing when MultiPaaS Control is connected |
+| `npm run control:key` | Makes the key pair for MultiPaaS Control, and prints the public half |
 | `npm run stripe:setup` | Makes the products, prices and customer portal in Stripe's test mode |
 | `npm test`, `npm run typecheck` | Tests |
 
