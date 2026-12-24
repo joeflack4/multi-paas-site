@@ -37,6 +37,7 @@ Our private app, where a person reads the requests. It's a separate service, and
 
 ## Security rules
 
+- Old data is discarded each day, as the [privacy notice](privacy-notice-draft.md) says: [src/retention.ts](../src/retention.ts). Cloud Run runs nothing between visits, so [a workflow](../.github/workflows/clean-up.yml) asks for it, and GitHub emails Joe when it fails.
 - Every form post must come from our own address (`Origin`). Only Stripe's webhook may skip that, because it's signed.
 - Every query for a client's data has the account's id in it. Someone else's request is a 404.
 - Limits on sign-in, sign-up, requests and checkout, kept in the database. An IPv6 /64 counts as one address.

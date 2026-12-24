@@ -31,7 +31,6 @@ export function createLimiter(db: Db, authSecret: string) {
     if (now - cleaned > 600_000) {
       cleaned = now
       await db.query("delete from rate_limits where window_start < now() - interval '2 days'")
-      await db.query(`delete from known_sign_ins where at < now() - interval '${KNOWN_DAYS} days'`)
     }
     const size = rule.seconds * 1000
     const start = Math.floor(now / size) * size

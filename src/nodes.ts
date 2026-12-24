@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { queueNode } from './control/outbox.js'
 import { transaction, type Pool } from './db.js'
+import { contact } from './retention.js'
 import type { Mode } from './payments/types.js'
 import { DATA_LOCATION, EXPECTED_USE, SENSITIVE_DATA, type FormErrors, type NodeRequestView, type NodeStatus } from './views/types.js'
 
@@ -76,6 +77,7 @@ export function createNodeRequests(pool: Pool, mode: Mode = 'standin'): NodeRequ
            values ($1, $2, $3, $4, $5, $6, $7) returning id`,
           [userId, form.form_id, data.name, data.purpose, data.expected_use, data.data_location, data.sensitive_data],
         )
+        await contact(db, userId)
         await queueNode(db, userId, mode, rows[0]!.id)
         return { id: rows[0]!.id }
       })
