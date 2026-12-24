@@ -91,7 +91,7 @@ export const Privacy = ({ page }: { page: Page }) => {
         </p>
 
         <p>
-          We may copy your email, requests and plan to a private tool of ours, where Joe reads them. When we delete them here,
+          We copy your email, requests and plan to a private tool of ours, where Joe reads them. When we delete them here,
           we tell that tool to delete its copy. If we set up a node for you, its record of you as a client stays.
         </p>
 

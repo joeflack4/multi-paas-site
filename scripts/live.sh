@@ -8,5 +8,7 @@ script=$1; shift
 cd "$(dirname "$0")/.."
 DATABASE_URL="$(gcloud secrets versions access latest --secret multipaas-site-database-url --project "$P")"
 APP_URL="https://multipaas-site-358109219573.us-central1.run.app"
-export DATABASE_URL APP_URL
+# So that the scripts know that Control decides about requests
+CONTROL_URL="https://multipaas-control-intake-358109219573.us-central1.run.app"
+export DATABASE_URL APP_URL CONTROL_URL
 exec npx tsx "scripts/$script.ts" "$@"

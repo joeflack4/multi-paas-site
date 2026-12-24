@@ -85,6 +85,9 @@ jobs:
           RUNTIME_SA: ${{ vars.GCP_RUNTIME_SA }}
           # Public: "Talk to us" and the privacy notice show it
           CONTACT_URL: ${{ vars.CONTACT_URL }}
+          # MultiPaaS Control's intake. The key's public half is known there by this name
+          CONTROL_URL: https://multipaas-control-intake-${{ vars.GCP_PROJECT_NUMBER }}.${{ vars.GCP_REGION }}.run.app
+          CONTROL_KEY_ID: site-live-035d4d77
         run: |
           set -euo pipefail
           gcloud run deploy "$SERVICE" --source . \
@@ -92,8 +95,8 @@ jobs:
             --build-service-account "projects/$PROJECT_ID/serviceAccounts/$BUILDER_SA" \
             --service-account "$RUNTIME_SA" --no-invoker-iam-check \
             --min-instances 0 --max-instances 1 --concurrency 40 --cpu 1 --memory 512Mi \
-            --set-env-vars "NODE_ENV=production,APP_URL=$APP_URL,TRUST_PROXY=true,CONTACT_URL=$CONTACT_URL" \
-            --set-secrets "DATABASE_URL=multipaas-site-database-url:latest,AUTH_SECRET=multipaas-site-auth-secret:latest" \
+            --set-env-vars "NODE_ENV=production,APP_URL=$APP_URL,TRUST_PROXY=true,CONTACT_URL=$CONTACT_URL,CONTROL_URL=$CONTROL_URL,CONTROL_KEY_ID=$CONTROL_KEY_ID" \
+            --set-secrets "DATABASE_URL=multipaas-site-database-url:latest,AUTH_SECRET=multipaas-site-auth-secret:latest,CONTROL_SIGNING_KEY=multipaas-site-control-key:latest" \
             --quiet
           for _ in $(seq 10); do curl -fsS "$APP_URL/api/health" && exit 0; sleep 3; done
           exit 1
