@@ -85,6 +85,7 @@ code { font-family: var(--mono); font-size: 0.875em; overflow-wrap: anywhere; }
 .button:hover { background: var(--accent-hover); border-color: var(--accent-hover); color: var(--on-accent); }
 .button-quiet { background: transparent; border-color: var(--control-line); color: var(--ink); }
 .button-quiet:hover { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+.button-bad, .button-bad:hover { background: var(--bad); border-color: var(--bad); color: var(--bg); }
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .more { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.4rem; }
@@ -216,6 +217,17 @@ td code { overflow-wrap: normal; }
 .checklist { list-style: none; padding: 0; }
 .checklist li { position: relative; padding-left: 1.75rem; margin-bottom: 0.6rem; }
 .checklist li::before { content: ''; position: absolute; left: 0; top: 0.35em; width: 0.9rem; height: 0.9rem; border: 2px solid var(--control-line); border-radius: 4px; }
+
+/* The privacy notice's table: on a narrow screen each row is a block, and each cell has its label */
+.kept .label { display: none; }
+@media (width < 40rem) {
+  .kept, .kept tbody, .kept tr, .kept th, .kept td { display: block; }
+  .kept thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .kept { background: none; }
+  .kept tr { margin-bottom: 0.75rem; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+  .kept th, .kept td { border: 0; padding-block: 0.4rem; }
+  .kept .label { display: block; font-size: 0.8rem; font-weight: 700; color: var(--muted); }
+}
 
 /* Forms and account pages */
 .form-page { max-width: 30rem; padding-top: clamp(2rem, 6vw, 4rem); }

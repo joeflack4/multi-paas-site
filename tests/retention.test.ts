@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createInvite } from '../src/invites.js'
+import { KNOWN_DAYS } from '../src/retention.js'
 import { nodeForm, testApp, testDatabase, PASSWORD } from './helpers.js'
 
 let database: Awaited<ReturnType<typeof testDatabase>>
@@ -91,6 +92,17 @@ describe('old data', () => {
     await query("update control_outbox set refused = 'invalid', created_at = now() - interval '31 days' where user_id = $1", [user.id])
     await run()
     expect(await query('select body from control_outbox where user_id = $1', [user.id])).toEqual([{ body: {} }])
+  })
+})
+
+describe('known sign-ins', () => {
+  it('go after their days', async () => {
+    await query('delete from known_sign_ins')
+    for (const [key, days] of [['lately', KNOWN_DAYS - 1], ['long-ago', KNOWN_DAYS + 1]]) {
+      await query('insert into known_sign_ins (key, at) values ($1, now() - make_interval(days => $2))', [key, days])
+    }
+    await run()
+    expect(await query('select key from known_sign_ins')).toEqual([{ key: 'lately' }])
   })
 })
 

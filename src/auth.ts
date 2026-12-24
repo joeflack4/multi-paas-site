@@ -1,10 +1,10 @@
 import { betterAuth, APIError } from 'better-auth'
 import type { Config } from './config.js'
 import type { Pool } from './db.js'
+import { SIGNED_IN_DAYS } from './retention.js'
 
 export const PASSWORD_MIN = 10
 export const PASSWORD_MAX = 128
-const SEVEN_DAYS = 7 * 24 * 60 * 60
 
 // A password hash keeps one of Node's 4 worker threads busy, and files need them too
 const HASHING = 2
@@ -37,7 +37,7 @@ function create(pool: Pool, config: Config) {
     baseURL: config.appUrl,
     secret: config.authSecret,
     emailAndPassword: { enabled: true, minPasswordLength: PASSWORD_MIN, maxPasswordLength: PASSWORD_MAX },
-    session: { expiresIn: SEVEN_DAYS, disableSessionRefresh: true, cookieCache: { enabled: false } },
+    session: { expiresIn: SIGNED_IN_DAYS * 24 * 60 * 60, disableSessionRefresh: true, cookieCache: { enabled: false } },
     advanced: {
       cookiePrefix: 'multipaas',
       useSecureCookies: config.https,
@@ -80,6 +80,16 @@ export function createAuth(pool: Pool, config: Config) {
       const body = { email, password, name: '' }
       const { headers, response } = await hashing(() => auth.api.signUpEmail({ body, returnHeaders: true }))
       return { cookies: headers.getSetCookie(), userId: response.user.id }
+    },
+    /** For the signed-in person of this cookie. Makes no new session */
+    async verifyPassword(cookie: string | undefined, password: string) {
+      try {
+        await hashing(() => auth.api.verifyPassword({ body: { password }, headers: only(cookie) }))
+        return true
+      } catch (error) {
+        if (error instanceof APIError && error.statusCode < 500) return false
+        throw error
+      }
     },
     async signOut(cookie: string | undefined) {
       const { headers } = await auth.api.signOut({ headers: only(cookie), returnHeaders: true })

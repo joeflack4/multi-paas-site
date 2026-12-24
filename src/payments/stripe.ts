@@ -3,23 +3,28 @@ import type { Pool } from '../db.js'
 import { releaseLease, tryLease } from '../leases.js'
 import { PLANS, findPlan, type Plan } from '../plans.js'
 import { findCustomer, saveCustomer, setOpenCheckout } from './customers.js'
-import { CheckoutBusy, lookupKey, ONGOING, type Payments, type Subscription } from './types.js'
+import {
+  CHECKOUT_SECONDS,
+  CheckoutBusy,
+  checkoutLease,
+  lookupKey,
+  ONGOING,
+  type Payments,
+  type Subscription,
+} from './types.js'
 
 /** The parts of the Stripe client that we use */
 export interface StripeClient {
   customers: Pick<Stripe['customers'], 'create'>
   prices: Pick<Stripe['prices'], 'list'>
   checkout: { sessions: Pick<Stripe['checkout']['sessions'], 'create' | 'expire'> }
-  subscriptions: Pick<Stripe['subscriptions'], 'list' | 'retrieve'>
+  subscriptions: Pick<Stripe['subscriptions'], 'list' | 'retrieve' | 'cancel'>
   billingPortal: {
     sessions: Pick<Stripe['billingPortal']['sessions'], 'create'>
     configurations: Pick<Stripe['billingPortal']['configurations'], 'list'>
   }
   webhooks: Pick<Stripe['webhooks'], 'constructEvent'>
 }
-
-// Longer than a checkout can take: 5 calls to Stripe, each at most two tries of 8 seconds
-const LEASE_SECONDS = 150
 
 export class PriceMismatch extends Error {
   name = 'PriceMismatch'
@@ -82,6 +87,26 @@ export function createStripePayments(options: {
     return price
   }
 
+  async function closePage(checkoutId: string | null) {
+    if (!checkoutId) return
+    try {
+      await client.checkout.sessions.expire(checkoutId)
+    } catch (error) {
+      // Stripe's answer for a page that is already expired or complete
+      if ((error as { type?: string }).type !== 'StripeInvalidRequestError') throw error
+    }
+  }
+
+  const subscriptionsOf = async (customerId: string) =>
+    (await client.subscriptions.list({ customer: customerId, status: 'all', limit: 100 })).data
+
+  async function cancelAll(customerId: string) {
+    for (const { id, status } of await subscriptionsOf(customerId)) {
+      // No proration and no last invoice, which is Stripe's default: nothing is refunded
+      if (status !== 'canceled' && status !== 'incomplete_expired') await client.subscriptions.cancel(id)
+    }
+  }
+
   async function checkout({ userId, email, plan }: Parameters<Payments['startCheckout']>[0]) {
     let customer = await findCustomer(pool, userId, mode)
     if (!customer) {
@@ -92,17 +117,10 @@ export function createStripePayments(options: {
     }
 
     // Close the earlier page first. If it was paid just now, the list below shows that.
-    if (customer.openCheckoutId) {
-      try {
-        await client.checkout.sessions.expire(customer.openCheckoutId)
-      } catch (error) {
-        // Stripe's answer for a page that is already expired or complete
-        if ((error as { type?: string }).type !== 'StripeInvalidRequestError') throw error
-      }
-    }
+    await closePage(customer.openCheckoutId)
     // Ask Stripe, not our table: a payment's message may not have arrived yet
-    const existing = await client.subscriptions.list({ customer: customer.customerId, status: 'all', limit: 100 })
-    if (existing.data.some((entry) => ONGOING.includes(entry.status))) return portalFor(customer.customerId)
+    const existing = await subscriptionsOf(customer.customerId)
+    if (existing.some((entry) => ONGOING.includes(entry.status))) return portalFor(customer.customerId)
 
     const price = await priceFor(plan)
     const session = await client.checkout.sessions.create({
@@ -123,8 +141,8 @@ export function createStripePayments(options: {
 
     /** One checkout at a time for each account */
     async startCheckout(order) {
-      const key = `checkout:${mode}:${order.userId}`
-      const token = await tryLease(pool, key, LEASE_SECONDS)
+      const key = checkoutLease(mode, order.userId)
+      const token = await tryLease(pool, key, CHECKOUT_SECONDS)
       if (!token) throw new CheckoutBusy('Busy')
       try {
         return await checkout(order)
@@ -136,6 +154,15 @@ export function createStripePayments(options: {
     async portalUrl(userId) {
       const customer = await findCustomer(pool, userId, mode)
       return customer ? portalFor(customer.customerId) : '/account/plan'
+    },
+
+    async end(userId) {
+      const customer = await findCustomer(pool, userId, mode)
+      if (!customer) return
+      await closePage(customer.openCheckoutId)
+      await cancelAll(customer.customerId)
+      // Again: the page may have been paid just before it was closed
+      await cancelAll(customer.customerId)
     },
 
     readEvent: (rawBody, signature) => client.webhooks.constructEvent(rawBody, signature, webhookSecret),

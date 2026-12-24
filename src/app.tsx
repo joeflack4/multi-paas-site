@@ -9,6 +9,7 @@ import { createAuth, PASSWORD_MAX, PASSWORD_MIN, TooBusy } from './auth.js'
 import type { Config } from './config.js'
 import { createControlLink, type ControlLink } from './control/link.js'
 import type { Pool } from './db.js'
+import { deleteAccount } from './deletion.js'
 import { claimInvite, findInvite, releaseInvite } from './invites.js'
 import { createKnownSignIns, createLimiter, LIMITS, type Rule } from './limits.js'
 import { createNodeRequests } from './nodes.js'
@@ -19,13 +20,14 @@ import { BadWebhook, handleWebhook } from './payments/webhook.js'
 import { findPlan } from './plans.js'
 import { cleanUp, contact } from './retention.js'
 import { clientAddress, originCheck, securityHeaders, WEBHOOK_PATH } from './security.js'
-import { Overview, Plans, StandInCheckout, StandInPortal } from './views/account.js'
+import { AccountDeleted, DeleteAccount, Overview, Plans, StandInCheckout, StandInPortal } from './views/account.js'
 import { SignIn, SignUp } from './views/auth.js'
 import { Guide } from './views/guide.js'
 import { Landing } from './views/landing.js'
 import { NewNode, NodePage } from './views/nodes.js'
 import { Problem } from './views/problem.js'
-import type { Page } from './views/types.js'
+import { Privacy } from './views/privacy.js'
+import type { FormErrors, Page } from './views/types.js'
 
 export interface Deps {
   config: Config
@@ -44,8 +46,8 @@ const PUBLIC = fileURLToPath(new URL('../public', import.meta.url))
 
 // Logs name only these shapes, so that no id, token or typed text reaches them
 const ROUTES = [
-  '/', '/guide', '/sign-in', '/sign-up', '/sign-up/open', '/sign-out', '/account', '/account/plan', '/account/checkout',
-  '/account/portal', '/nodes/new', '/nodes', '/standin/portal', '/api/health', '/robots.txt', '/favicon.svg',
+  '/', '/guide', '/privacy', '/sign-in', '/sign-up', '/sign-up/open', '/sign-out', '/account', '/account/plan', '/account/checkout',
+  '/account/portal', '/account/delete', '/nodes/new', '/nodes', '/standin/portal', '/api/health', '/robots.txt', '/favicon.svg',
   WEBHOOK_PATH, '/api/clean-up',
 ]
 const routeName = (path: string) => {
@@ -177,6 +179,11 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
     return send(c, <Guide page={pageFor(c)} />)
   })
 
+  app.get('/privacy', async (c) => {
+    await currentUser(c)
+    return send(c, <Privacy page={pageFor(c)} />)
+  })
+
   app.get('/sign-in', async (c) => {
     if (await currentUser(c)) return c.redirect('/account', 303)
     return send(c, <SignIn page={pageFor(c)} errors={{}} />)
@@ -304,6 +311,46 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
     const stop = await limited(c, LIMITS.billing, user.id)
     if (stop) return stop
     return c.redirect(await payments.portalUrl(user.id), 303)
+  })
+
+  async function deletePage(c: C, userId: string, errors: FormErrors = {}) {
+    const [plan, requests] = await Promise.all([planStateFor(pool, userId, payments.mode), nodes.list(userId)])
+    const view = (
+      <DeleteAccount
+        page={pageFor(c)}
+        errors={errors}
+        hasPlan={plan.state !== 'none'}
+        hasNode={requests.some((request) => request.status === 'setting_up' || request.status === 'ready')}
+        byMail={Boolean(config.control)}
+      />
+    )
+    return send(c, view, errors.password ? 400 : 200)
+  }
+
+  app.get('/account/delete', async (c) => {
+    const user = await signedIn(c)
+    if (user instanceof Response) return user
+    return deletePage(c, user.id)
+  })
+
+  app.post('/account/delete', async (c) => {
+    const user = await signedIn(c)
+    if (user instanceof Response) return user
+    // Telling MultiPaaS Control about a deletion isn't built yet: issue 25. A person does it until then
+    if (config.control) return problem(c, 503, 'Please write to us', 'Please write to us to delete your account.')
+    const stop = await limited(c, LIMITS.deleteAccount, user.id)
+    if (stop) return stop
+    const password = (await form(c))('password')
+    if (!(await auth.verifyPassword(c.req.header('cookie'), password))) {
+      return deletePage(c, user.id, { password: 'Wrong password.' })
+    }
+    if (!(await deleteAccount({ pool, payments, limiter: hit, log }, user))) {
+      const text = "We couldn't end your plan, so nothing was deleted. Please try again in a moment."
+      return problem(c, 502, "Your account wasn't deleted", text)
+    }
+    forward(c, await auth.signOut(c.req.header('cookie')))
+    c.set('user', null)
+    return send(c, <AccountDeleted page={pageFor(c)} />)
   })
 
   app.get('/nodes/new', async (c) => {

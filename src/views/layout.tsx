@@ -86,6 +86,7 @@ export const Layout = ({ page, title, description, script, children }: PropsWith
               <li><a href="/guide">Getting started</a></li>
               <li><a href="/#questions">Questions</a></li>
               <li><a href="/#contact">Contact</a></li>
+              <li><a href="/privacy">Privacy</a></li>
             </ul>
           </div>
         </footer>

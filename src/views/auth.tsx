@@ -42,7 +42,7 @@ export const SignUp = ({ page, errors, invite }: { page: Page; errors: FormError
           <p class="muted">
             What we keep: your email, a scrambled password, and what you write in requests. If you choose a plan, we also keep
             which plan it is and whether it’s paid. Your email, requests and plan are also shown in our own private management
-            app.
+            app. <a href="/privacy">How we handle your data</a>
           </p>
         </>
       ) : (

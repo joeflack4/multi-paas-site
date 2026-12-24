@@ -1,18 +1,25 @@
-// Discards old data, as the privacy notice promises. Change the times there and here together.
+// Discards old data, as the privacy notice promises. The notice's page shows the times from here.
 // Cloud Run runs nothing between requests, so a workflow asks for it each day: .github/workflows/clean-up.yml
 import { transaction, type Db, type Pool } from './db.js'
 import { ONGOING } from './payments/types.js'
 
+/** How long a sign-in lasts */
+export const SIGNED_IN_DAYS = 7
+export const SESSION_DAYS = 30
+export const INVITE_DAYS = 30
+export const REQUEST_YEARS = 2
+export const KNOWN_DAYS = 90
+
 const RULES: Record<string, (db: Db) => Promise<{ rowCount: number | null }>> = {
-  // A session lasts 7 days
-  sessions: (db) => db.query(`delete from session where "createdAt" < now() - interval '30 days' or "expiresAt" < now()`),
+  sessions: (db) => db.query(`delete from session where "createdAt" < now() - interval '${SESSION_DAYS} days' or "expiresAt" < now()`),
   // Used ones too: the account has the email then
-  invites: (db) => db.query("delete from invites where least(used_at, expires_at) < now() - interval '30 days'"),
+  invites: (db) => db.query(`delete from invites where least(used_at, expires_at) < now() - interval '${INVITE_DAYS} days'`),
   // With them go their rows for Control. A client who still pays keeps theirs
   requests: (db) =>
     db.query(
-      `delete from node_requests r where updated_at < now() - interval '2 years'
-         and not exists (select 1 from last_contact l where l.user_id = r.user_id and l.at >= now() - interval '2 years')
+      `delete from node_requests r where updated_at < now() - interval '${REQUEST_YEARS} years'
+         and not exists (select 1 from last_contact l
+           where l.user_id = r.user_id and l.at >= now() - interval '${REQUEST_YEARS} years')
          and not exists (select 1 from subscriptions s join payment_customers c using (customer_id)
            where c.user_id = r.user_id and s.status = any($1))`,
       [ONGOING],
@@ -23,7 +30,7 @@ const RULES: Record<string, (db: Db) => Promise<{ rowCount: number | null }>> = 
       `update control_outbox set body = '{}' where refused is not null and body <> '{}' and created_at < now() - interval '30 days'`,
     ),
   limits: (db) => db.query("delete from rate_limits where window_start < now() - interval '2 days'"),
-  known: (db) => db.query("delete from known_sign_ins where at < now() - interval '90 days'"),
+  known: (db) => db.query(`delete from known_sign_ins where at < now() - interval '${KNOWN_DAYS} days'`),
 }
 
 /** Call it for each sign-in, sign-up and request */
