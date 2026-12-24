@@ -8,11 +8,14 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "dev": "tsx watch scripts/dev.ts",
+    "dev": "tsx scripts/dev.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "invite": "tsx scripts/invite.ts",
+    "requests": "tsx scripts/requests.ts",
+    "stripe:setup": "tsx scripts/stripe-setup.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",

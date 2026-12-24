@@ -1,0 +1,62 @@
+import { betterAuth, APIError } from 'better-auth'
+import type { Config } from './config.js'
+import type { Pool } from './db.js'
+
+export const PASSWORD_MIN = 10
+export const PASSWORD_MAX = 128
+const SEVEN_DAYS = 7 * 24 * 60 * 60
+
+function create(pool: Pool, config: Config) {
+  return betterAuth({
+    database: pool,
+    baseURL: config.appUrl,
+    secret: config.authSecret,
+    emailAndPassword: { enabled: true, minPasswordLength: PASSWORD_MIN, maxPasswordLength: PASSWORD_MAX },
+    session: { expiresIn: SEVEN_DAYS, disableSessionRefresh: true, cookieCache: { enabled: false } },
+    advanced: {
+      cookiePrefix: 'multipaas',
+      useSecureCookies: config.https,
+      ipAddress: { disableIpTracking: true },
+    },
+    databaseHooks: {
+      session: { create: { before: async (session) => ({ data: { ...session, ipAddress: null, userAgent: null } }) } },
+    },
+    telemetry: { enabled: false },
+    // Its messages can hold email addresses
+    logger: { disabled: true },
+  })
+}
+
+// auth.handler is never mounted. So Better Auth checks no origin and limits nothing: security.ts and limits.ts do.
+export function createAuth(pool: Pool, config: Config) {
+  const auth = create(pool, config)
+
+  // Only the cookie goes in, so that nothing about the browser reaches the library
+  const only = (cookie: string | undefined) => new Headers(cookie ? { cookie } : {})
+
+  return {
+    async session(cookie: string | undefined) {
+      const { headers, response } = await auth.api.getSession({ headers: only(cookie), returnHeaders: true })
+      const user = response ? { id: response.user.id, email: response.user.email } : null
+      return { user, cookies: headers.getSetCookie() }
+    },
+    /** The new cookies, or null when the email or password is wrong */
+    async signIn(email: string, password: string) {
+      try {
+        const { headers } = await auth.api.signInEmail({ body: { email, password }, returnHeaders: true })
+        return headers.getSetCookie()
+      } catch (error) {
+        if (error instanceof APIError && error.statusCode < 500) return null
+        throw error
+      }
+    },
+    async signUp(email: string, password: string) {
+      const { headers } = await auth.api.signUpEmail({ body: { email, password, name: '' }, returnHeaders: true })
+      return headers.getSetCookie()
+    },
+    async signOut(cookie: string | undefined) {
+      const { headers } = await auth.api.signOut({ headers: only(cookie), returnHeaders: true })
+      return headers.getSetCookie()
+    },
+  }
+}
