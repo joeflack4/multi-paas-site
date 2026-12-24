@@ -17,7 +17,7 @@ This says what we keep about you when you use this website, why, and what you ca
 | What | Why | How long |
 |---|---|---|
 | Your email address | To invite you, sign you in, and write to you about your account and requests | Until your account is deleted. An unused invitation: [30 days after it ends] |
-| Your password, scrambled so that we can't read it | To sign you in | Until you change it or your account is deleted |
+| Your password, scrambled so that we can't read it | To sign you in | Until your account is deleted |
 | When you signed in | To keep you signed in, for 7 days at most | [30 days] |
 | Your node requests: the name, what the app does, expected use, where data has to be, and if it's sensitive | To decide if we can help, and to set up your node | Until your account is deleted, or [2 years after the last contact] |
 | Your plan, and if it's paid | To give you what you paid for | [As long as tax law asks for payment records] |
