@@ -18,6 +18,13 @@ export const Tick = () => (
   </svg>
 )
 
+/** Whom to write to about their data */
+export const WriteTo = ({ url }: { url: string | null }) => {
+  if (!url) return <>the person who invited you</>
+  const address = /^mailto:([^?]*)/i.exec(url)?.[1]
+  return <a href={url}>{address || 'our contact page'}</a>
+}
+
 export const formatDate = (date: Date) =>
   date.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
 

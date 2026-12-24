@@ -2,10 +2,12 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { releaseLease, tryLease, waitForLease } from '../src/leases.js'
+import { checkoutLease } from '../src/payments/types.js'
 import { stripeClient } from '../src/payments/index.js'
 import { planStateFor } from '../src/payments/plan.js'
 import { createStripePayments, type StripeClient } from '../src/payments/stripe.js'
-import { testApp, testDatabase, webhooks } from './helpers.js'
+import { PASSWORD, testApp, testDatabase, webhooks } from './helpers.js'
+import { leftovers } from './leftovers.js'
 
 const SECRET = 'whsec_test'
 const ENV = { STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_WEBHOOK_SECRET: SECRET }
@@ -25,6 +27,10 @@ function fakeStripe() {
     gate: null as Promise<void> | null,
     /** Runs while a subscription is on its way back */
     retrieving: null as null | (() => Promise<unknown>),
+    /** The call that fails: 'expire' has expireError */
+    failing: null as null | 'list' | 'cancel',
+    /** Runs after a list of subscriptions was taken */
+    listed: null as null | (() => void),
   }
   const call = async <T>(name: string, result: T, ...args: unknown[]) => {
     calls.push([name, ...args])
@@ -49,8 +55,17 @@ function fakeStripe() {
       },
     },
     subscriptions: {
-      list: ({ customer }: { customer: string }) =>
-        call('list', { data: [...subscriptions.values()].filter((entry) => entry.customer === customer) }),
+      list: async ({ customer }: { customer: string }) => {
+        if (state.failing === 'list') throw new Error('Stripe is down')
+        const data = structuredClone([...subscriptions.values()].filter((entry) => entry.customer === customer))
+        state.listed?.()
+        return call('list', { data }, customer)
+      },
+      cancel: async (...args: [string]) => {
+        if (state.failing === 'cancel') throw new Error('Stripe is down')
+        subscriptions.get(args[0])!.status = 'canceled'
+        return call('cancel', null, ...args)
+      },
       retrieve: async (id: string) => {
         if (state.broken) throw new Error('Stripe is down')
         // As it was when asked, however long the answer takes
@@ -73,7 +88,7 @@ function fakeStripe() {
     subscriptions.set(id, { ...base, ...fields })
   }
   const named = (name: string) => calls.filter((entry) => entry[0] === name)
-  return { client, calls, named, state, subscribe }
+  return { client, calls, named, state, subscribe, subscriptions }
 }
 
 let database: Awaited<ReturnType<typeof testDatabase>>
@@ -430,5 +445,127 @@ describe('a first payment that did not finish', () => {
     const page = await (await site.get('/account/plan', user)).text()
     expect(page).toContain('Waiting for confirmation')
     expect(page).toContain('action="/account/checkout"')
+  })
+})
+
+describe('deleting an account with Stripe', () => {
+  const remove = (user: { cookie: string }, password = PASSWORD) => site.post('/account/delete', { password }, user)
+  const statusOf = (id: string) => stripe.subscriptions.get(id)!.status
+
+  /** Every row that is about this account */
+  const rowsOf = async (user: { id: string; email: string; customer: string }) => {
+    const rows = []
+    for (const [sql, value] of [
+      ['select * from "user" where id = $1', user.id],
+      ['select * from session where "userId" = $1', user.id],
+      ['select * from payment_customers where user_id = $1', user.id],
+      ['select * from subscriptions where customer_id = $1', user.customer],
+      ['select * from invites where email = $1', user.email],
+    ]) rows.push((await database.pool.query(sql!, [value])).rows)
+    return rows
+  }
+
+  async function payer() {
+    const user = await buyer()
+    stripe.subscribe(user.sub, user.customer)
+    await deliver('customer.subscription.created', about(user))
+    return user
+  }
+
+  it('closes the page, cancels every plan that runs, and keeps the Stripe customer', async () => {
+    const user = await payer()
+    for (const status of ['past_due', 'incomplete', 'canceled', 'incomplete_expired']) {
+      stripe.subscribe(`${status}_${user.id}`, user.customer, { status })
+    }
+    const other = await payer()
+    const before = await rowsOf(other)
+    expect((await remove(user)).status).toBe(200)
+    expect(stripe.named('expire')).toEqual([['expire', expect.any(String)]])
+    // Only the id: no refund and no other option
+    expect(stripe.named('cancel').sort()).toEqual(
+      [user.sub, `incomplete_${user.id}`, `past_due_${user.id}`].map((id) => ['cancel', id]).sort(),
+    )
+    expect(await rowsOf(user)).toEqual([[], [], [], [], []])
+    expect(await rowsOf(other)).toEqual(before)
+    expect(statusOf(other.sub)).toBe('active')
+    expect(await leftovers(database.pool, user.id, user.email, user.customer)).toEqual([])
+  })
+
+  it('goes on when the page is closed already', async () => {
+    const user = await buyer()
+    stripe.state.expireError = Object.assign(new Error('Already complete'), { type: 'StripeInvalidRequestError' })
+    expect((await remove(user)).status).toBe(200)
+  })
+
+  it('cancels a page that was paid at the last moment', async () => {
+    const user = await buyer()
+    stripe.state.listed = () => {
+      stripe.state.listed = null
+      stripe.subscribe(user.sub, user.customer)
+    }
+    expect((await remove(user)).status).toBe(200)
+    expect(statusOf(user.sub)).toBe('canceled')
+  })
+
+  it.each(['expire', 'list', 'cancel'] as const)('deletes nothing when Stripe fails at %s', async (failing) => {
+    const user = await payer()
+    if (failing === 'expire') stripe.state.expireError = Object.assign(new Error('Network'), { type: 'StripeConnectionError' })
+    else stripe.state.failing = failing
+    const before = await rowsOf(user)
+    const response = await remove(user)
+    expect(response.status).toBe(502)
+    expect(await response.text()).toContain('nothing was deleted')
+    expect(await rowsOf(user)).toEqual(before)
+    expect((await site.get('/account', user)).status).toBe(200)
+    expect((await database.pool.query('select key from leases')).rows).toEqual([])
+    expect(site.logs.join()).not.toContain(user.email)
+  })
+
+  it('takes a late message about the deleted account, and saves nothing', async () => {
+    const user = await payer()
+    await remove(user)
+    const id = `evt_late_${user.id}`
+    expect((await deliver('customer.subscription.deleted', about(user), { id })).status).toBe(200)
+    expect((await database.pool.query('select 1 from payment_events where id = $1', [id])).rowCount).toBe(0)
+    expect(await leftovers(database.pool, user.id, user.customer)).toEqual([])
+  })
+
+  it('waits for a payment page that is opening, and lets none open meanwhile', async () => {
+    const user = await buyer()
+    let open!: () => void
+    stripe.state.gate = new Promise((resolve) => (open = resolve))
+    const deleting = remove(user)
+    await vi.waitFor(() => expect(stripe.named('expire')).toHaveLength(1), 8000)
+    const checkout = await site.post('/account/checkout', { plan: 'starter' }, user)
+    expect(checkout.status).toBe(409)
+    expect((await remove(user)).status).toBe(409)
+    open()
+    expect((await deleting).status).toBe(200)
+
+    const other = await buyer()
+    await tryLease(database.pool, checkoutLease('test', other.id), 60)
+    expect((await remove(other)).status).toBe(409)
+    expect((await rowsOf(other))[0]).toHaveLength(1)
+  })
+
+  it('deletes nothing once the lease is no longer ours', async () => {
+    const user = await buyer()
+    stripe.state.listed = () => void database.pool.query('delete from leases')
+    expect((await remove(user)).status).toBe(500)
+    expect((await rowsOf(user))[0]).toHaveLength(1)
+  })
+
+  it.each(['standin', 'live'])('handles a customer in %s mode, which it can’t end', async (mode) => {
+    const user = await payer()
+    await database.pool.query('insert into payment_customers (user_id, mode, customer_id) values ($1, $2, $3)', [
+      user.id,
+      mode,
+      `cus_${mode}_${user.id}`,
+    ])
+    const response = await remove(user)
+    expect(response.status).toBe(mode === 'live' ? 502 : 200)
+    expect(site.logs).toContain(JSON.stringify({ warning: 'customer in another mode', mode }))
+    expect(statusOf(user.sub)).toBe(mode === 'live' ? 'active' : 'canceled')
+    expect((await rowsOf(user))[0]).toHaveLength(mode === 'live' ? 1 : 0)
   })
 })

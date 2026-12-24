@@ -42,7 +42,7 @@ scripts/live.sh invite someone@example.com
 scripts/live.sh requests
 ```
 
-**Before anyone but Joe signs up,** it needs a [privacy notice](https://github.com/joeflack4/multi-paas-site/issues/8).
+The [privacy notice](src/views/privacy.tsx) says what is kept. Change it together with the code.
 
 ## More
 

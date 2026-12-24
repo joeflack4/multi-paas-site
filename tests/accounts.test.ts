@@ -178,7 +178,7 @@ describe('sessions', () => {
   })
 
   it('send signed-out visitors of private pages to sign-in', async () => {
-    for (const path of ['/account', '/account/plan', '/nodes/new', '/standin/portal']) {
+    for (const path of ['/account', '/account/plan', '/account/delete', '/nodes/new', '/standin/portal']) {
       expect((await site.get(path)).headers.get('location'), path).toBe('/sign-in')
     }
     for (const path of ['/nodes', '/account/checkout', '/account/portal', '/standin/portal']) {

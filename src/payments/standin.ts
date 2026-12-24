@@ -63,6 +63,9 @@ export function createStandin(pool: Pool): Standin {
       return (await standin.hasCustomer(userId)) ? '/standin/portal' : '/account/plan'
     },
 
+    // Nothing is charged, and its rows go with the account
+    async end() {},
+
     readEvent: (rawBody, signature) => webhooks.constructEvent(rawBody, signature, secret),
 
     async getSubscription(subscriptionId) {
