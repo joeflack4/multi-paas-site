@@ -90,6 +90,11 @@ export const Privacy = ({ page }: { page: Page }) => {
           Stripe your email and an account number, and Stripe tells us your plan and if it's paid.
         </p>
 
+        <p>
+          We may copy your email, requests and plan to a private tool of ours, where Joe reads them. When we delete them here,
+          we tell that tool to delete its copy. If we set up a node for you, its record of you as a client stays.
+        </p>
+
         <h2>Cookies</h2>
         <p>
           One cookie keeps you signed in. If you choose light or dark, your browser remembers it, and we don't get it. There

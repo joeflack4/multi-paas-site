@@ -1,5 +1,6 @@
 // Discards old data, as the privacy notice promises. The notice's page shows the times from here.
 // Cloud Run runs nothing between requests, so a workflow asks for it each day: .github/workflows/clean-up.yml
+import { deleteRequests } from './control/outbox.js'
 import { transaction, type Db, type Pool } from './db.js'
 import { ONGOING } from './payments/types.js'
 
@@ -9,19 +10,23 @@ export const SESSION_DAYS = 30
 export const INVITE_DAYS = 30
 export const REQUEST_YEARS = 2
 export const KNOWN_DAYS = 90
+/** How long we keep that Control was told to delete something */
+const TOLD_DAYS = 30
 
 const RULES: Record<string, (db: Db) => Promise<{ rowCount: number | null }>> = {
   sessions: (db) => db.query(`delete from session where "createdAt" < now() - interval '${SESSION_DAYS} days' or "expiresAt" < now()`),
   // Used ones too: the account has the email then
   invites: (db) => db.query(`delete from invites where least(used_at, expires_at) < now() - interval '${INVITE_DAYS} days'`),
-  // With them go their rows for Control. A client who still pays keeps theirs
+  // With them go their rows for Control, which is told to delete its copy. A client who still pays keeps theirs
   requests: (db) =>
-    db.query(
+    deleteRequests(
+      db,
       `delete from node_requests r where updated_at < now() - interval '${REQUEST_YEARS} years'
          and not exists (select 1 from last_contact l
            where l.user_id = r.user_id and l.at >= now() - interval '${REQUEST_YEARS} years')
          and not exists (select 1 from subscriptions s join payment_customers c using (customer_id)
-           where c.user_id = r.user_id and s.status = any($1))`,
+           where c.user_id = r.user_id and s.status = any($1))
+       returning r.id, r.user_id`,
       [ONGOING],
     ),
   // What Control refused isn't sent again, but its body still holds what someone wrote
@@ -29,6 +34,8 @@ const RULES: Record<string, (db: Db) => Promise<{ rowCount: number | null }>> = 
     db.query(
       `update control_outbox set body = '{}' where refused is not null and body <> '{}' and created_at < now() - interval '30 days'`,
     ),
+  // Only once sent: an unsent one stays until Control has it
+  told: (db) => db.query(`delete from control_outbox where kind = 'delete' and sent_at < now() - interval '${TOLD_DAYS} days'`),
   limits: (db) => db.query("delete from rate_limits where window_start < now() - interval '2 days'"),
   known: (db) => db.query(`delete from known_sign_ins where at < now() - interval '${KNOWN_DAYS} days'`),
 }

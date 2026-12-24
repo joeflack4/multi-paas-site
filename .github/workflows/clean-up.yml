@@ -18,7 +18,12 @@ jobs:
           set -euo pipefail
           for _ in 1 2 3; do
             # It answers "ok" only if old data was discarded in the last 21 hours
-            if curl -fsS --max-time 60 "$SITE/api/clean-up" | tee answer && grep -q '"ok":true' answer; then exit 0; fi
+            if curl -fsS --max-time 60 "$SITE/api/clean-up" | tee answer && grep -q '"ok":true' answer; then
+              # What was deleted just now is told to MultiPaaS Control after 30 seconds, and only while the site is awake
+              sleep 40
+              curl -fsS --max-time 60 "$SITE/api/clean-up"
+              exit 0
+            fi
             sleep 65
           done
           echo "::error::The site didn't discard old data. See src/retention.ts"

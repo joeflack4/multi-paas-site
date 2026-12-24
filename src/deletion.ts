@@ -1,4 +1,5 @@
 // Deletes an account. In this order, so that nobody is charged after their account is gone
+import { queueDelete } from './control/outbox.js'
 import { transaction, type Pool } from './db.js'
 import { holdLease, releaseLease, tryLease } from './leases.js'
 import { LIMITS, type createLimiter } from './limits.js'
@@ -35,8 +36,9 @@ export async function deleteAccount({ pool, payments, limiter, log }: Deps, user
     await transaction(pool, async (db) => {
       await holdLease(db, key, token)
       await db.query('delete from invites where email = $1', [user.email])
-      // Everything else about them goes with this row
+      // Everything else about them goes with this row, but for what waits for Control
       await db.query('delete from "user" where id = $1', [user.id])
+      await queueDelete(db, user.id)
       await db.query("delete from leases where key like 'checkout:%:' || $1", [user.id])
       await limiter.forget(db, [LIMITS.billing, LIMITS.nodes, LIMITS.deleteAccount], user.id)
     })

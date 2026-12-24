@@ -157,6 +157,8 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
   // Open to all: it does nothing when it isn't due, and tells nothing but when it last ran
   app.get('/api/clean-up', async (c) => {
     const at = await cleanUp(pool, log)
+    // Cloud Run runs nothing between requests, so without visitors this is what sends a delete to Control
+    await link.send()
     const ok = at !== null && Date.now() - at.getTime() < 21 * 3600_000
     return c.json({ ok, at }, ok ? 200 : 503)
   })
@@ -321,7 +323,6 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
         errors={errors}
         hasPlan={plan.state !== 'none'}
         hasNode={requests.some((request) => request.status === 'setting_up' || request.status === 'ready')}
-        byMail={Boolean(config.control)}
       />
     )
     return send(c, view, errors.password ? 400 : 200)
@@ -336,8 +337,6 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
   app.post('/account/delete', async (c) => {
     const user = await signedIn(c)
     if (user instanceof Response) return user
-    // Telling MultiPaaS Control about a deletion isn't built yet: issue 25. A person does it until then
-    if (config.control) return problem(c, 503, 'Please write to us', 'Please write to us to delete your account.')
     const stop = await limited(c, LIMITS.deleteAccount, user.id)
     if (stop) return stop
     const password = (await form(c))('password')

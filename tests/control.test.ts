@@ -6,7 +6,8 @@ import { SitePayment, SiteRequest } from '../src/control/contract.js'
 import { signPass } from '../src/control/sign.js'
 import { createStripePayments } from '../src/payments/stripe.js'
 import { checkPass, fakeControl, publicKey } from './fake-control.js'
-import { nodeForm, testApp, testDatabase } from './helpers.js'
+import { nodeForm, PASSWORD, testApp, testDatabase } from './helpers.js'
+import { leftovers } from './leftovers.js'
 
 let database: Awaited<ReturnType<typeof testDatabase>>
 let control: Awaited<ReturnType<typeof fakeControl>>
@@ -17,6 +18,8 @@ beforeAll(async () => {
 afterAll(() => database.pool.end())
 beforeEach(async () => {
   await database.pool.query('delete from "user"')
+  await database.pool.query('delete from control_outbox')
+  await database.pool.query('delete from clean_ups')
   await database.pool.query('delete from rate_limits')
   control = await fakeControl()
   site = testApp(database, control.env)
@@ -421,5 +424,181 @@ describe('the state from Control', () => {
     expect(await (await site.get(`/nodes/${id}`, user)).text()).toContain('Received')
     expect(asked()).toHaveLength(0)
     expect(control.tries()).toBe(tries)
+  })
+})
+
+describe('deleting', () => {
+  const remove = async (user: User, on = site) => {
+    expect((await on.post('/account/delete', { password: PASSWORD }, user)).status).toBe(200)
+  }
+  const deletes = () => posted().filter((call) => call.path === '/intake/v1/site/delete')
+  const state = (id: string) => {
+    const path = `/intake/v1/site/requests/${id.replaceAll('-', '')}`
+    const token = signPass(site.config.control!, { method: 'GET', path, body: '', use: 'state' })
+    return fetch(control.url + path, { headers: { authorization: `Bearer ${token}` } })
+  }
+  const cleanUp = async () => {
+    await query('delete from clean_ups')
+    expect((await site.get('/api/clean-up')).status).toBe(200)
+  }
+  const makeOld = async (user: User) => {
+    await query("update node_requests set updated_at = now() - interval '3 years' where user_id = $1", [user.id])
+    await query("update last_contact set at = now() - interval '3 years' where user_id = $1", [user.id])
+  }
+
+  it('an account: Control is told, with ids and a time only, and nothing of the person is left', async () => {
+    const [user, other] = [await site.signUp(), await site.signUp()]
+    const id = await ask(user)
+    await ask(other)
+    await pay(user)
+    const kept = await outbox(other.id)
+    await remove(user)
+
+    const rows = await outbox(user.id)
+    expect(rows).toMatchObject([{ kind: 'delete', sent: false }])
+    expect(Object.keys(rows[0]!.body).sort()).toEqual(['at', 'customer_id', 'delete_id', 'request_id'])
+    expect(await leftovers(database.pool, user.id, user.email)).toEqual([])
+    expect(await outbox(other.id)).toEqual(kept)
+
+    await site.link.send()
+    expect(deletes()).toHaveLength(0)
+    await later()
+    await site.link.send()
+    await site.link.send()
+    expect(deletes().map((call) => call.body)).toMatchObject([{ customer_id: user.id, request_id: null }])
+    expect(await outbox(user.id)).toMatchObject([{ sent: true, body: {} }])
+    expect([...control.requests.values()].map((request) => request.body.customer_id)).toEqual([other.id, other.id])
+    expect(control.payments.size).toBe(0)
+    expect((await state(id)).status).toBe(404)
+
+    await query("update control_outbox set sent_at = now() - interval '31 days' where user_id = $1", [user.id])
+    await cleanUp()
+    expect(await outbox(user.id)).toEqual([])
+  })
+
+  it('waits while Control is down, however long, also past a refusal', async () => {
+    const user = await site.signUp()
+    control.behaviour.down = true
+    await ask(user)
+    await remove(user)
+    await later()
+    await site.link.send()
+    expect(await outbox(user.id)).toMatchObject([{ kind: 'delete', sent: false, tries: 1 }])
+    await query("update control_outbox set created_at = now() - interval '1 year'")
+    await cleanUp()
+    control.behaviour.down = false
+    control.behaviour.fail = { status: 422, code: 'invalid' }
+    await later()
+    await site.link.send()
+    expect(await outbox(user.id)).toMatchObject([{ sent: false, refused: null, tries: 2 }])
+    control.behaviour.fail = null
+    await later()
+    await site.link.send()
+    expect(deletes()).toHaveLength(1)
+  })
+
+  it('is kept while Control is not set up, and sent once it is', async () => {
+    const without = testApp(database)
+    const user = await without.signUp()
+    await without.post('/nodes', nodeForm(), user)
+    await remove(user, without)
+    expect(await outbox(user.id)).toMatchObject([{ kind: 'delete' }])
+    expect(control.tries()).toBe(0)
+    await later()
+    await site.link.send()
+    expect(posted().map((call) => call.path)).toEqual(['/intake/v1/site/delete'])
+  })
+
+  it("isn't taken for done after an answer was lost, and the repeat does no harm", async () => {
+    const user = await site.signUp()
+    await remove(user)
+    control.behaviour.lose = true
+    await later()
+    await site.link.send()
+    control.behaviour.lose = false
+    expect(await outbox(user.id)).toMatchObject([{ sent: false, tries: 1 }])
+    await later()
+    await site.link.send()
+    expect(deletes()).toHaveLength(2)
+    expect(deletes()[0]!.body).toEqual(deletes()[1]!.body)
+    expect(await outbox(user.id)).toMatchObject([{ sent: true, body: {} }])
+  })
+
+  it('arrives after a message that was on its way, which leaves nothing behind', async () => {
+    control.behaviour.down = true
+    const user = await site.signUp()
+    control.behaviour.down = false
+    control.behaviour.delay = 300
+    await later()
+    const tries = control.tries()
+    const sending = site.link.send()
+    while (control.tries() === tries) await new Promise((resolve) => setTimeout(resolve, 10))
+    await remove(user)
+    const [row] = await query('select extract(epoch from next_try_at - now()) as seconds from control_outbox')
+    expect(Number(row.seconds)).toBeGreaterThan(25)
+    await sending
+    expect(what()).toEqual(['new_customer'])
+    expect(await outbox(user.id)).toMatchObject([{ kind: 'delete', sent: false, tries: 0 }])
+    await later()
+    await site.link.send()
+    expect(posted().at(-1)!.path).toBe('/intake/v1/site/delete')
+    expect(control.requests.size).toBe(0)
+  })
+
+  it("isn't held back by a message that Control's limits keep turning away, which never goes", async () => {
+    control.behaviour.fail = { status: 429, code: 'too_many', when: (body) => Boolean(body.kind) }
+    const user = await site.signUp()
+    await ask(user)
+    await remove(user)
+    await query("update control_outbox set next_try_at = now() where kind = 'delete'")
+    await site.link.send()
+    expect(deletes()).toHaveLength(1)
+    control.behaviour.fail = null
+    await later()
+    await site.link.send()
+    expect(posted()).toHaveLength(1)
+  })
+
+  it('old requests: one message each, once, and never the request after it', async () => {
+    const [user, other] = [await site.signUp(), await site.signUp()]
+    const sent = await ask(user)
+    control.behaviour.fail = { status: 429, code: 'too_many', when: (body) => Boolean(body.kind) }
+    const stuck = await ask(user)
+    const young = await ask(other)
+    await makeOld(user)
+    await cleanUp()
+    await cleanUp()
+    control.behaviour.fail = null
+    const rows = await outbox(user.id)
+    expect(rows.map((row) => row.kind)).toEqual(['request', 'delete', 'delete'])
+    // Its own wait, and no more
+    await query("update control_outbox set next_try_at = now() where kind = 'delete'")
+    await site.link.send()
+    await later()
+    await site.link.send()
+    const ids = [sent, stuck].map((id) => id.replaceAll('-', '')).sort()
+    expect(deletes().map((call) => call.body.request_id).sort()).toEqual(ids)
+    expect(deletes().every((call) => call.body.customer_id === user.id)).toBe(true)
+    expect(posted().filter((call) => call.body.request_id === stuck.replaceAll('-', '') && call.body.kind)).toHaveLength(0)
+    expect((await state(sent)).status).toBe(404)
+    expect((await state(young)).status).toBe(200)
+    // Its id can't come again as something new
+    expect([...control.requests.keys()]).not.toContain(sent.replaceAll('-', ''))
+    expect((await outbox(user.id)).every((row) => row.sent)).toBe(true)
+  })
+
+  it('a request that is asked about while it goes does no harm', async () => {
+    const user = await site.signUp()
+    const id = await ask(user)
+    control.behaviour.delay = 300
+    const tries = control.tries()
+    const asking = site.link.ask(user.id)
+    while (control.tries() === tries) await new Promise((resolve) => setTimeout(resolve, 10))
+    await makeOld(user)
+    await query('delete from clean_ups')
+    await site.get('/api/clean-up')
+    await asking
+    expect(await query('select id from node_requests')).toEqual([])
+    expect((await site.get(`/nodes/${id}`, user)).status).toBe(404)
   })
 })
