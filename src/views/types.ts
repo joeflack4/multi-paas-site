@@ -77,7 +77,7 @@ export interface NodeRequestView {
 //                 notice: 'returned' | 'cancelled' | null     ('returned': back from paying, not yet confirmed)
 //               StandInCheckout({ page, planId, checkoutId }) posts to /standin/checkout/<id> with answer=pay|cancel
 //               StandInPortal({ page, plan })                 posts to /standin/portal with answer=cancel|resume|fail
-//               DeleteAccount({ page, errors, hasPlan, hasNode, byMail })  /account/delete: posts password there
+//               DeleteAccount({ page, errors, hasPlan, hasNode })  /account/delete: posts password there
 //               AccountDeleted({ page })
 // privacy.tsx   Privacy({ page })                             /privacy: the privacy notice, public
 // nodes.tsx     NewNode({ page, formId, errors, values })     /nodes/new: posts form_id, name, purpose,

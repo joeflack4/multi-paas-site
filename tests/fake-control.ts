@@ -2,7 +2,7 @@
 import { createHash, createPublicKey, generateKeyPairSync, verify, type KeyObject } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { SitePayment, SiteRequest, SiteRequestState } from '../src/control/contract.js'
+import { SiteDelete, SitePayment, SiteRequest, SiteRequestState } from '../src/control/contract.js'
 
 export interface Arrived {
   token: string
@@ -59,6 +59,9 @@ export async function fakeControl() {
   const used = new Set<string>()
   const requests = new Map<string, { body: SiteRequest; state: State }>()
   const payments = new Map<string, SitePayment>()
+  const deletes = new Map<string, SiteDelete>()
+  /** Ids of deleted requests: they stay, so that none comes again as something new */
+  const gone = new Set<string>()
   /** Everything that arrived with a right pass and body, in order, repeats too */
   const calls: { method: string; path: string; body: any }[] = []
   const behaviour = {
@@ -104,11 +107,28 @@ export async function fakeControl() {
       calls.push({ method, path, body })
       return send(200, answer(id))
     }
-    const schema = path === '/intake/v1/site/requests' ? SiteRequest : path === '/intake/v1/site/payment' ? SitePayment : null
+    const schema = {
+      '/intake/v1/site/requests': SiteRequest,
+      '/intake/v1/site/payment': SitePayment,
+      '/intake/v1/site/delete': SiteDelete,
+    }[path]
     if (!schema) return refuse(404, 'not_found')
     const parsed = schema.safeParse(body)
     if (!parsed.success) return refuse(422, 'invalid', { fields: parsed.error.issues.map((issue) => issue.path.join('.')) })
     calls.push({ method, path, body })
+    if ('delete_id' in parsed.data) {
+      const wish = parsed.data
+      const before = deletes.get(wish.delete_id)
+      if (before && JSON.stringify(before) !== JSON.stringify(wish)) return refuse(409, 'different')
+      deletes.set(wish.delete_id, wish)
+      for (const [id, { body }] of requests) {
+        if (body.customer_id !== wish.customer_id || (wish.request_id && wish.request_id !== id)) continue
+        requests.delete(id)
+        gone.add(id)
+      }
+      for (const [id, event] of payments) if (!wish.request_id && event.customer_id === wish.customer_id) payments.delete(id)
+      return send(200, { delete_id: wish.delete_id, taken: true })
+    }
     if ('event_id' in parsed.data) {
       const event = parsed.data
       if (![...requests.values()].some((request) => request.body.customer_id === event.customer_id)) return refuse(404, 'not_found')
@@ -118,6 +138,7 @@ export async function fakeControl() {
       return send(before ? 200 : 201, { event_id: event.event_id, taken: true })
     }
     const id = parsed.data.request_id
+    if (gone.has(id)) return refuse(409, 'different')
     const known = requests.get(id)
     if (known) {
       if (JSON.stringify(known.body) !== JSON.stringify(parsed.data)) return refuse(409, 'different')
@@ -139,6 +160,7 @@ export async function fakeControl() {
     calls,
     requests,
     payments,
+    deletes,
     tries: () => tries,
     env: { CONTROL_URL: url, CONTROL_SIGNING_KEY: privateKey, CONTROL_KEY_ID: 'k1' },
     privateKey,

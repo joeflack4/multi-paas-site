@@ -12,4 +12,10 @@ The one text is [src/views/privacy.tsx](../src/views/privacy.tsx), shown at `/pr
 ## Open
 
 - A lawyer reads it before the first paying client, also for how long payment records are kept.
-- MultiPaaS Control isn't told about deleted accounts yet ([issue 25](https://github.com/joeflack4/multi-paas-site/issues/25)). While it's set up, the site asks people to write to us instead.
+
+## MultiPaaS Control's copy
+
+Deleting an account, or an old request, tells Control to delete its copy ([issue 25](https://github.com/joeflack4/multi-paas-site/issues/25)). It's sent after 30 seconds at the earliest, and again until Control takes it. Without visitors, it goes with the daily clean-up.
+
+- A client and their node stay in Control as a business record.
+- As a safety net, Control deletes what it has about someone who isn't a client 27 months after the site last sent anything about them.

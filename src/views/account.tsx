@@ -119,42 +119,33 @@ export const Overview = ({ page, plan, requests }: { page: Page; plan: PlanState
   )
 }
 
-export const DeleteAccount = ({ page, errors, hasPlan, hasNode, byMail }: { page: Page; errors: FormErrors; hasPlan: boolean; hasNode: boolean; byMail: boolean }) => {
+export const DeleteAccount = ({ page, errors, hasPlan, hasNode }: { page: Page; errors: FormErrors; hasPlan: boolean; hasNode: boolean }) => {
   const writeToUs = <a href={page.contactUrl ?? '/#contact'}>Write to us</a>
   return (
     <Layout page={page} title="Delete your account">
       <div class="wrap form-page">
         <h1>Delete your account</h1>
-        {byMail ? (
-          <>
-            <p>Please write to us to delete your account.</p>
-            <p>{writeToUs}</p>
-          </>
-        ) : (
-          <>
-            <p>This deletes:</p>
-            <ul>
-              <li>your email address</li>
-              <li>your password</li>
-              <li>your sign-ins, on every device</li>
-              <li>your node requests</li>
-            </ul>
-            <p><strong>It can’t be undone.</strong></p>
-            {hasPlan && <Notice tone="warn"><p>Your plan ends now. We don’t refund automatically.</p></Notice>}
-            {hasNode && (
-              <Notice tone="warn">
-                <p>This doesn’t switch off a node that we set up for you. {writeToUs} about that.</p>
-              </Notice>
-            )}
-            <form class="card form" method="post" action="/account/delete">
-              <FormError errors={errors} />
-              <Field name="password" label="Your password" errors={errors}>
-                <input type="password" autocomplete="current-password" required maxlength={128} {...fieldAttrs('password', errors)} />
-              </Field>
-              <button class="button button-bad" type="submit">Delete my account</button>
-            </form>
-          </>
+        <p>This deletes:</p>
+        <ul>
+          <li>your email address</li>
+          <li>your password</li>
+          <li>your sign-ins, on every device</li>
+          <li>your node requests</li>
+        </ul>
+        <p><strong>It can’t be undone.</strong></p>
+        {hasPlan && <Notice tone="warn"><p>Your plan ends now. We don’t refund automatically.</p></Notice>}
+        {hasNode && (
+          <Notice tone="warn">
+            <p>This doesn’t switch off a node that we set up for you. {writeToUs} about that.</p>
+          </Notice>
         )}
+        <form class="card form" method="post" action="/account/delete">
+          <FormError errors={errors} />
+          <Field name="password" label="Your password" errors={errors}>
+            <input type="password" autocomplete="current-password" required maxlength={128} {...fieldAttrs('password', errors)} />
+          </Field>
+          <button class="button button-bad" type="submit">Delete my account</button>
+        </form>
         <p><a class="more" href="/account">Back to your account</a></p>
       </div>
     </Layout>

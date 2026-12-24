@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createInvite } from '../src/invites.js'
 import { hashing, TooBusy } from '../src/auth.js'
 import { createLimiter } from '../src/limits.js'
@@ -8,8 +8,13 @@ import { nodeForm, PASSWORD, testApp, testDatabase } from './helpers.js'
 
 let database: Awaited<ReturnType<typeof testDatabase>>
 beforeAll(async () => void (database = await testDatabase()))
+// The clock stands still at the start of an hour, so that no test runs over the end of a limit's window
+beforeAll(() => void vi.useFakeTimers({ toFake: ['Date'], now: Math.floor(Date.now() / 3600_000) * 3600_000 }))
 beforeEach(() => database.pool.query('delete from rate_limits'))
-afterAll(() => database.pool.end())
+afterAll(async () => {
+  vi.useRealTimers()
+  await database.pool.end()
+})
 
 const attempt = (email: string) => ({ email, password: 'wrong password here' })
 

@@ -40,6 +40,7 @@ describe('node requests', () => {
     { purpose: 'too short' },
     { purpose: 'a'.repeat(2001) },
     { purpose: 'a null \u0000 character here' },
+    { name: 'two\u2028lines' },
     { expected_use: 'constructor' },
     { data_location: '' },
     { sensitive_data: '' },

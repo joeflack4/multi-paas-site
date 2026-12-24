@@ -3,8 +3,8 @@
 import type { Config } from '../config.js'
 import { transaction, type Pool } from '../db.js'
 import type { Mode } from '../payments/types.js'
-import { SitePaymentTaken, SiteRequestState } from './contract.js'
-import { queueCustomer } from './outbox.js'
+import { SiteDeleteTaken, SitePaymentTaken, SiteRequestState } from './contract.js'
+import { LEASE_SECONDS, queueCustomer } from './outbox.js'
 import { signPass } from './sign.js'
 
 const PATH = '/intake/v1/site'
@@ -14,17 +14,16 @@ const VISITOR_WAIT = 2000
 const DOWN_FOR = 30_000
 const PAGE_EVERY = 15_000
 const TIMER = 30_000
-/** Longer than a call can take, so that no other server sends the same row meanwhile */
-const LEASE_SECONDS = 30
 const RETRY_MINUTES = [1, 5, 15, 60]
 const PER_PASS = 20
+const PATHS = { request: 'requests', payment: 'payment', delete: 'delete' }
 /** Different, too long, invalid: the same message can't succeed later. Anything else, such as a 404 from a Control
  * that doesn't take these in yet, is tried again, so that no request is lost */
 const REFUSED = [409, 413, 422]
 
 interface Row {
   id: string
-  kind: 'request' | 'payment'
+  kind: keyof typeof PATHS
   body: string
   tries: number
 }
@@ -82,15 +81,16 @@ export function createControlLink(pool: Pool, config: Config, log: (line: string
     return typeof code === 'string' && /^[a-z_]{1,40}$/.test(code) ? code : `http_${status}`
   }
 
-  /** The oldest unsent row of some account that is due, leased to us. No transaction stays open */
+  /** The oldest unsent row of some account that is due, leased to us. No transaction stays open. A delete doesn't wait
+   * for earlier rows, which could be stuck for ever on one of Control's limits: its own wait is enough */
   async function claim() {
     const { rows } = await pool.query<Row>(
       `update control_outbox set next_try_at = now() + make_interval(secs => $1)
        where id = (
          select o.id from control_outbox o
          where o.sent_at is null and o.refused is null and o.next_try_at <= now()
-           and not exists (select 1 from control_outbox e
-             where e.user_id = o.user_id and e.id < o.id and e.sent_at is null and e.refused is null)
+           and (o.kind = 'delete' or not exists (select 1 from control_outbox e
+             where e.user_id = o.user_id and e.id < o.id and e.sent_at is null and e.refused is null))
          order by o.next_try_at, o.id limit 1 for update skip locked)
        returning id, kind, body::text as body, tries`,
       [LEASE_SECONDS],
@@ -100,17 +100,18 @@ export function createControlLink(pool: Pool, config: Config, log: (line: string
 
   /** False: Control isn't answering, so there's no point in trying more now */
   async function deliver(row: Row) {
-    const path = `${PATH}/${row.kind === 'request' ? 'requests' : 'payment'}`
-    const { status, answer } = await call('POST', path, row.body, 'request')
+    const { status, answer } = await call('POST', `${PATH}/${PATHS[row.kind]}`, row.body, 'request')
     let ok = status === 200 || status === 201
     if (ok) {
       const sent = JSON.parse(row.body)
       const state = SiteRequestState.safeParse(answer)
       const taken = SitePaymentTaken.safeParse(answer)
-      ok =
-        row.kind === 'request'
-          ? state.success && state.data.request_id === sent.request_id
-          : taken.success && taken.data.event_id === sent.event_id
+      const deleted = SiteDeleteTaken.safeParse(answer)
+      ok = {
+        request: state.success && state.data.request_id === sent.request_id,
+        payment: taken.success && taken.data.event_id === sent.event_id,
+        delete: deleted.success && deleted.data.delete_id === sent.delete_id,
+      }[row.kind]
     }
     if (ok) {
       downUntil = 0
@@ -120,7 +121,8 @@ export function createControlLink(pool: Pool, config: Config, log: (line: string
     const code = codeOf(answer, status)
     // Control doesn't know the customer, because it refused their first message. The next request tells it all again
     const unknown = row.kind === 'payment' && status === 404 && code === 'not_found'
-    if (REFUSED.includes(status) || unknown) {
+    // A delete is never given up
+    if (row.kind !== 'delete' && (REFUSED.includes(status) || unknown)) {
       await pool.query('update control_outbox set refused = $2, tries = tries + 1 where id = $1', [row.id, code])
       report('refused', row.kind, status, code)
       return true

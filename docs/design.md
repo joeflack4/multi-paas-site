@@ -28,12 +28,13 @@ Plans are in [plans.ts](../src/plans.ts). Stripe's prices are found by a lookup 
 
 ## MultiPaaS Control
 
-Our private app, where a person reads the requests. It's a separate service, and the two share only the [agreed interface](../src/control/contract.ts) (version 1.2, copied from Control). The site hands over new accounts, node requests and changes of payment, and asks how its requests are going. Each call is signed; Control holds only the public key (`npm run control:key`).
+Our private app, where a person reads the requests. It's a separate service, and the two share only the [agreed interface](../src/control/contract.ts) (version 1.3, copied from Control). The site hands over new accounts, node requests and changes of payment, says what to delete, and asks how its requests are going. Each call is signed; Control holds only the public key (`npm run control:key`).
 
-- **Nothing is lost.** What Control should be told is saved in the same database change as the account, request or payment itself. It waits there while Control is down or not set up, and is sent later, in order for each account. A sent message is emptied, because it holds personal data.
+- **Nothing is lost.** What Control should be told is saved in the same database change as the account, request, payment or deletion itself. It waits there while Control is down or not set up, and is sent later, in order for each account. A sent message is emptied, because it holds personal data.
 - **Visitors don't depend on it.** A page waits 2 seconds at most, and not at all for 30 seconds after a failure. Cloud Run runs nothing between visits, so visits also send what waits.
 - **Control decides the status** of a request once connected. The site asks at most once a minute, when its owner looks.
-- What Control refuses isn't sent again. It's logged (kind, status and code) and stays in `control_outbox` with its `refused` code.
+- **Deleting.** A deleted account or old request leaves one message with ids and a time only. It waits 30 seconds, so that a message already on its way can't bring the data back, and it doesn't wait behind earlier messages, which one of Control's limits could hold up for ever. It's tried until Control takes it, and removed 30 days later.
+- What Control refuses (deletions aside) isn't sent again. It's logged (kind, status and code) and stays in `control_outbox` with its `refused` code.
 
 ## Security rules
 

@@ -1,4 +1,3 @@
-import { generateKeyPairSync } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createInvite } from '../src/invites.js'
 import { cookieOf, nodeForm, PASSWORD, testApp, testDatabase } from './helpers.js'
@@ -92,7 +91,7 @@ describe('deleting an account', () => {
     expect(text).toContain('href="/sign-in"')
     expect(text).not.toContain('action="/sign-out"')
 
-    // No exceptions among text and json columns. Limits and known sign-ins hold keyed hashes only
+    // Among text and json columns, only the delete row for Control names the account. Limits and known sign-ins hold keyed hashes only
     expect(await leftovers(database.pool, ...needles)).toEqual([])
     expect(await dump()).toEqual(before)
     for (const cookie of [user.cookie, user.second]) {
@@ -125,22 +124,5 @@ describe('deleting an account', () => {
     expect((await remove(user)).status).toBe(429)
     expect(await exists(user)).toBe(true)
     expect((await remove(await site.signUp())).status).toBe(200)
-  })
-
-  it('is done by a person while MultiPaaS Control is set up', async () => {
-    const { privateKey } = generateKeyPairSync('ed25519')
-    const linked = testApp(database, {
-      CONTROL_URL: 'http://localhost:9',
-      CONTROL_SIGNING_KEY: privateKey.export({ format: 'der', type: 'pkcs8' }).toString('base64'),
-      CONTROL_KEY_ID: 'test',
-    })
-    const user = await site.signUp()
-    const asked = await (await linked.get('/account/delete', user)).text()
-    expect(asked).toContain('Please write to us to delete your account.')
-    expect(asked).not.toContain('action="/account/delete"')
-    const response = await linked.post('/account/delete', { password: PASSWORD }, user)
-    expect(response.status).toBe(503)
-    expect(await response.text()).toContain('Please write to us to delete your account.')
-    expect(await exists(user)).toBe(true)
   })
 })

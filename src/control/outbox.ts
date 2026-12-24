@@ -2,12 +2,17 @@
 // that changes what it tells about, so that neither happens without the other.
 import { createHash, randomBytes } from 'node:crypto'
 import type pg from 'pg'
+import type { Db as AnyDb } from '../db.js'
 import type { Mode } from '../payments/types.js'
 import { planStateFor } from '../payments/plan.js'
-import type { SitePayment, SiteRequest } from './contract.js'
+import type { SiteDelete, SitePayment, SiteRequest } from './contract.js'
 
 type Db = pg.PoolClient
 type Payment = SitePayment['payment']
+
+/** Longer than a send can take, so that no other server sends the same row meanwhile. A delete also waits this long,
+ * so that a message that was on its way when the data was deleted can't arrive after it */
+export const LEASE_SECONDS = 30
 
 const hex = () => randomBytes(16).toString('hex')
 const hash = (plan: string | null, payment: Payment | null) =>
@@ -123,7 +128,8 @@ export async function queuePayment(db: Db, userId: string, mode: Mode) {
   if (!payment) return
   const plan = (await planStateFor(db, userId, mode)).planId
   const last = await db.query<{ payment_hash: string }>(
-    'select payment_hash from control_outbox where user_id = $1 and refused is null order by id desc limit 1',
+    `select payment_hash from control_outbox where user_id = $1 and kind <> 'delete' and refused is null
+     order by id desc limit 1`,
     [userId],
   )
   if (last.rows[0]?.payment_hash === hash(plan, payment)) return
@@ -133,3 +139,33 @@ export async function queuePayment(db: Db, userId: string, mode: Mode) {
     [userId, JSON.stringify(body), hash(plan, payment)],
   )
 }
+
+// A delete row holds no personal data. Its payment_hash says nothing, so it's empty.
+
+/** For a deleted account. Call it after the account's row is deleted: others lock that row before this lock */
+export async function queueDelete(db: Db, userId: string) {
+  await lock(db, userId)
+  // They hold personal data, sent or not
+  await db.query('delete from control_outbox where user_id = $1', [userId])
+  const body: SiteDelete = { delete_id: hex(), customer_id: userId, request_id: null, at: new Date().toISOString() }
+  await db.query(
+    `insert into control_outbox (user_id, kind, body, payment_hash, next_try_at)
+     values ($1, 'delete', $2, '', clock_timestamp() + make_interval(secs => $3))`,
+    [userId, JSON.stringify(body), LEASE_SECONDS],
+  )
+}
+
+/** Runs `deletion`, which deletes node requests and returns their id and user_id, and writes a delete row for each
+ * in the same step. Their own rows go with them, by node_id */
+export const deleteRequests = (db: AnyDb, deletion: string, values: unknown[]) =>
+  db.query(
+    `with gone as (${deletion})
+     insert into control_outbox (user_id, kind, body, payment_hash, next_try_at)
+     select user_id, 'delete', jsonb_build_object(
+         'delete_id', replace(gen_random_uuid()::text, '-', ''), 'customer_id', user_id,
+         'request_id', replace(id::text, '-', ''),
+         'at', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')),
+       '', clock_timestamp() + make_interval(secs => $${values.length + 1})
+     from gone`,
+    [...values, LEASE_SECONDS],
+  )

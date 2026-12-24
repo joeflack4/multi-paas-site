@@ -23,7 +23,8 @@ export interface NodeRequests {
 const isUuid = (value: string) => z.guid().safeParse(value).success
 
 const length = (min: number, max: number, message: string) => z.string().min(min, message).max(max, message)
-const CONTROL = /\p{Cc}/u
+// Also the two characters that break a line: Control refuses them
+const CONTROL = /[\p{Cc}\p{Zl}\p{Zp}]/u
 const CONTROL_BUT_LINES = /[^\P{Cc}\n\t]/u
 
 const schema = z.object({
