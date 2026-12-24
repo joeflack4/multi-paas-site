@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { releaseLease, tryLease, waitForLease } from '../src/leases.js'
 import { stripeClient } from '../src/payments/index.js'
 import { planStateFor } from '../src/payments/plan.js'
@@ -21,13 +21,14 @@ function fakeStripe() {
     broken: false,
     expireError: null as null | Error,
     /** How long each call takes */
-    delay: 0,
+    /** While set, no call to Stripe gets its answer */
+    gate: null as Promise<void> | null,
     /** Runs while a subscription is on its way back */
     retrieving: null as null | (() => Promise<unknown>),
   }
   const call = async <T>(name: string, result: T, ...args: unknown[]) => {
     calls.push([name, ...args])
-    await sleep(state.delay)
+    await state.gate
     return result
   }
   let customers = 0
@@ -351,16 +352,18 @@ describe('slow calls to Stripe', () => {
     }
     const eager = await site.signUp()
     const other = await site.signUp()
-    stripe.state.delay = 300
+    let open!: () => void
+    stripe.state.gate = new Promise((resolve) => (open = resolve))
 
     const checkouts = Array.from({ length: 19 }, () => site.post('/account/checkout', { plan: 'starter' }, eager))
     const messages = buyers.map((buyer) => deliver('customer.subscription.created', about(buyer)))
-    await sleep(100)
-    for (const path of ['/api/health', '/account']) {
-      const start = Date.now()
-      expect((await site.get(path, other)).status, path).toBe(200)
-      expect(Date.now() - start, path).toBeLessThan(500)
-    }
+    // All 31 wait for Stripe now: more than there are connections
+    await vi.waitFor(async () => {
+      const { rows } = await database.pool.query('select count(*)::int as count from leases')
+      expect(rows[0].count).toBe(31)
+    }, 8000)
+    for (const path of ['/api/health', '/account']) expect((await site.get(path, other)).status, path).toBe(200)
+    open()
     const answers = await Promise.all(checkouts)
     expect(answers.filter((response) => response.status === 303)).toHaveLength(1)
     const refused = answers.filter((response) => response.status === 409)
