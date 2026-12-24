@@ -10,7 +10,8 @@ type Db = pg.PoolClient
 type Payment = SitePayment['payment']
 
 const hex = () => randomBytes(16).toString('hex')
-const hash = (payment: Payment | null) => createHash('sha256').update(JSON.stringify(payment)).digest('hex')
+const hash = (plan: string | null, payment: Payment | null) =>
+  createHash('sha256').update(JSON.stringify([plan, payment])).digest('hex')
 
 const STATUS: Record<string, Payment['status']> = {
   active: 'paid',
@@ -60,6 +61,7 @@ async function insertRequest(
 ) {
   const { rows } = await db.query<{ email: string }>('select email from "user" where id = $1', [userId])
   const payment = await paymentFor(db, userId, mode)
+  const plan = (await planStateFor(db, userId, mode)).planId
   const body: SiteRequest = {
     ...what,
     customer_id: userId,
@@ -68,14 +70,14 @@ async function insertRequest(
     // From the invitation, and the link to it was sent only there
     contact_email: rows[0]!.email,
     contact_email_verified: true,
-    plan: (await planStateFor(db, userId, mode)).planId,
+    plan,
     payment,
     terms_version: null,
   }
   await db.query(
     `insert into control_outbox (user_id, kind, body, new_customer, node_id, payment_hash)
      values ($1, 'request', $2, $3, $4, $5)`,
-    [userId, JSON.stringify(body), what.kind === 'new_customer', nodeId, hash(payment)],
+    [userId, JSON.stringify(body), what.kind === 'new_customer', nodeId, hash(plan, payment)],
   )
 }
 
@@ -119,14 +121,15 @@ export async function queuePayment(db: Db, userId: string, mode: Mode) {
   await queueCustomer(db, userId, mode)
   const payment = await paymentFor(db, userId, mode)
   if (!payment) return
+  const plan = (await planStateFor(db, userId, mode)).planId
   const last = await db.query<{ payment_hash: string }>(
     'select payment_hash from control_outbox where user_id = $1 and refused is null order by id desc limit 1',
     [userId],
   )
-  if (last.rows[0]?.payment_hash === hash(payment)) return
-  const body: SitePayment = { event_id: hex(), customer_id: userId, payment, at: new Date().toISOString() }
+  if (last.rows[0]?.payment_hash === hash(plan, payment)) return
+  const body: SitePayment = { event_id: hex(), customer_id: userId, plan, payment, at: new Date().toISOString() }
   await db.query(
     "insert into control_outbox (user_id, kind, body, payment_hash) values ($1, 'payment', $2, $3)",
-    [userId, JSON.stringify(body), hash(payment)],
+    [userId, JSON.stringify(body), hash(plan, payment)],
   )
 }
