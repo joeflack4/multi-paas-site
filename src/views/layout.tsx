@@ -15,7 +15,7 @@ const NavLink = ({ page, href, children }: PropsWithChildren<{ page: Page; href:
   </li>
 )
 
-export const Layout = ({ page, title, description, children }: PropsWithChildren<{ page: Page; title?: string; description?: string }>) => {
+export const Layout = ({ page, title, description, script, children }: PropsWithChildren<{ page: Page; title?: string; description?: string; script?: string }>) => {
   const bar = /^\/(account|nodes|standin)(\/|$)/.test(page.path) ? BAR[page.payments] : null
   return (
     <html lang="en">
@@ -29,6 +29,7 @@ export const Layout = ({ page, title, description, children }: PropsWithChildren
         <link rel="stylesheet" href="/static/site.css" />
         <script src="/static/theme.js"></script>
         <script src="/static/copy.js" defer></script>
+        {script && <script src={script} defer></script>}
       </head>
       <body>
         <a class="skip" href="#main">Skip to content</a>

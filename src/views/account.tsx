@@ -127,6 +127,7 @@ export const Plans = ({ page, plan, notice }: { page: Page; plan: PlanState; not
             We’re waiting for the payment company to confirm your payment. Coming back to this page doesn’t confirm it.{' '}
             <a href="/account/plan?from=checkout">Look again</a>
           </p>
+          {plan.state === 'pending' && <p>If your card was declined, you can choose a plan again.</p>}
         </Notice>
       )}
       {notice === 'cancelled' && (
@@ -142,7 +143,18 @@ export const Plans = ({ page, plan, notice }: { page: Page; plan: PlanState; not
 
       <ExamplePrices />
 
-      {plan.state === 'none' ? (
+      {plan.state !== 'none' && (
+        <div class="card present">
+          <h2>Your present plan</h2>
+          <PlanSummary plan={plan} />
+          <form method="post" action="/account/portal">
+            <button class="button" type="submit">Manage</button>
+          </form>
+          <p class="muted small">Use “Manage” to cancel, or to change how you pay. To switch plans, talk to us.</p>
+        </div>
+      )}
+      {/* A first payment that didn't go through can be tried again */}
+      {(plan.state === 'none' || plan.state === 'pending') && (
         <PlanCards
           action={(option) =>
             option.usdPerMonth === null ? (
@@ -155,15 +167,6 @@ export const Plans = ({ page, plan, notice }: { page: Page; plan: PlanState; not
             )
           }
         />
-      ) : (
-        <div class="card present">
-          <h2>Your present plan</h2>
-          <PlanSummary plan={plan} />
-          <form method="post" action="/account/portal">
-            <button class="button" type="submit">Manage</button>
-          </form>
-          <p class="muted small">Use “Manage” to cancel, or to change how you pay. To switch plans, talk to us.</p>
-        </div>
       )}
       <p class="muted">A node request doesn’t need a paid plan. <a href="/nodes/new">Ask for a node</a></p>
     </div>

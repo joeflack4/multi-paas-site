@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import Stripe from 'stripe'
-import { transaction, type Db, type Pool } from '../db.js'
+import { transaction, type Pool } from '../db.js'
 import { findPlan, type Plan } from '../plans.js'
 import { findCustomer, lockAccount, saveCustomer, setOpenCheckout } from './customers.js'
 import { ONGOING, type Payments } from './types.js'
@@ -65,8 +65,8 @@ export function createStandin(pool: Pool): Standin {
 
     readEvent: (rawBody, signature) => webhooks.constructEvent(rawBody, signature, secret),
 
-    async getSubscription(subscriptionId, db: Db = pool) {
-      const { rows } = await db.query(
+    async getSubscription(subscriptionId) {
+      const { rows } = await pool.query(
         'select customer_id, plan, status, cancel_at_period_end, period_ends_at from standin_subscriptions where id = $1',
         [subscriptionId],
       )

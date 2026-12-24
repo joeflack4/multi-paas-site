@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { releaseLease, tryLease, waitForLease } from '../src/leases.js'
+import { stripeClient } from '../src/payments/index.js'
 import { planStateFor } from '../src/payments/plan.js'
 import { createStripePayments, type StripeClient } from '../src/payments/stripe.js'
 import { testApp, testDatabase, webhooks } from './helpers.js'
@@ -13,10 +16,19 @@ function fakeStripe() {
   const calls: [string, ...unknown[]][] = []
   const subscriptions = new Map<string, Record<string, unknown>>()
   const price = { id: 'price_1', currency: 'usd', unit_amount: 4900, recurring: { interval: 'month', interval_count: 1 } }
-  const state = { price, broken: false, expireError: null as null | Error }
-  const call = <T>(name: string, result: T, ...args: unknown[]) => {
+  const state = {
+    price,
+    broken: false,
+    expireError: null as null | Error,
+    /** How long each call takes */
+    delay: 0,
+    /** Runs while a subscription is on its way back */
+    retrieving: null as null | (() => Promise<unknown>),
+  }
+  const call = async <T>(name: string, result: T, ...args: unknown[]) => {
     calls.push([name, ...args])
-    return Promise.resolve(result)
+    await sleep(state.delay)
+    return result
   }
   let customers = 0
   let sessions = 0
@@ -30,7 +42,7 @@ function fakeStripe() {
           return call('session', { id, url: `https://checkout.stripe.com/${id}` }, args)
         },
         expire: async (id: string) => {
-          calls.push(['expire', id])
+          await call('expire', null, id)
           if (state.expireError) throw state.expireError
         },
       },
@@ -40,7 +52,11 @@ function fakeStripe() {
         call('list', { data: [...subscriptions.values()].filter((entry) => entry.customer === customer) }),
       retrieve: async (id: string) => {
         if (state.broken) throw new Error('Stripe is down')
-        return structuredClone(subscriptions.get(id))
+        // As it was when asked, however long the answer takes
+        const then = structuredClone(subscriptions.get(id))
+        await call('retrieve', null, id)
+        await state.retrieving?.()
+        return then
       },
     },
     billingPortal: {
@@ -65,6 +81,7 @@ let site: ReturnType<typeof testApp>
 beforeAll(async () => void (database = await testDatabase()))
 beforeEach(async () => {
   await database.pool.query('delete from rate_limits')
+  await database.pool.query('delete from leases')
   stripe = fakeStripe()
   site = testApp(database, ENV, (pool) =>
     createStripePayments({
@@ -106,8 +123,8 @@ describe('checkout with Stripe', () => {
   it('sends Stripe the right things, and only the email and our id about a person', async () => {
     const user = await buyer()
     expect(stripe.named('customer')[0]!.slice(1)).toEqual([
+      // No fixed idempotency key: Stripe would repeat a saved error for a day
       { email: user.email, metadata: { user_id: user.id } },
-      { idempotencyKey: `multipaas-customer-test-${user.id}` },
     ])
     expect(stripe.named('prices')[0]![1]).toEqual({
       lookup_keys: ['multipaas_starter_monthly'],
@@ -279,5 +296,136 @@ describe('webhook', () => {
     const page = await (await site.get('/account/plan?from=checkout', user)).text()
     expect(page).toContain('Waiting for confirmation')
     expect((await state(user.id)).state).toBe('none')
+  })
+})
+
+/** The first fetch waits for the returned function, the later ones don't */
+function holdFirstFetch() {
+  let started!: () => void
+  let finish!: () => void
+  const fetching = new Promise<void>((resolve) => (started = resolve))
+  const held = new Promise<void>((resolve) => (finish = resolve))
+  stripe.state.retrieving = () => {
+    stripe.state.retrieving = null
+    started()
+    return held
+  }
+  return { fetching, finish }
+}
+
+describe('leases', () => {
+  it('go to one at a time, and to another once they ran out', async () => {
+    const { pool } = database
+    const first = await tryLease(pool, 'k', 60)
+    expect(first).toBeTruthy()
+    expect(await tryLease(pool, 'k', 60)).toBeNull()
+    await expect(waitForLease(pool, 'k', 60, 300)).rejects.toThrow()
+    await pool.query("update leases set until = now() - interval '1 second' where key = 'k'")
+    const second = await tryLease(pool, 'k', 60)
+    expect(second).toBeTruthy()
+    // The earlier holder can't end the later one's
+    await releaseLease(pool, 'k', first!)
+    expect(await tryLease(pool, 'k', 60)).toBeNull()
+    await releaseLease(pool, 'k', second!)
+    expect(await tryLease(pool, 'k', 60)).toBeTruthy()
+  })
+})
+
+describe('slow calls to Stripe', () => {
+  it('keep no connection, so that the site stays quick', async () => {
+    const buyers = []
+    for (let i = 0; i < 30; i++) {
+      const id = randomUUID()
+      const customer = `cus_${id}`
+      await database.pool.query('insert into "user" (id, name, email, "emailVerified") values ($1, \'\', $2, false)', [
+        id,
+        `${id}@example.com`,
+      ])
+      await database.pool.query("insert into payment_customers (user_id, mode, customer_id) values ($1, 'test', $2)", [
+        id,
+        customer,
+      ])
+      const buyer = { id, customer, sub: `sub_${id}` }
+      stripe.subscribe(buyer.sub, customer)
+      buyers.push(buyer)
+    }
+    const eager = await site.signUp()
+    const other = await site.signUp()
+    stripe.state.delay = 300
+
+    const checkouts = Array.from({ length: 19 }, () => site.post('/account/checkout', { plan: 'starter' }, eager))
+    const messages = buyers.map((buyer) => deliver('customer.subscription.created', about(buyer)))
+    await sleep(100)
+    for (const path of ['/api/health', '/account']) {
+      const start = Date.now()
+      expect((await site.get(path, other)).status, path).toBe(200)
+      expect(Date.now() - start, path).toBeLessThan(500)
+    }
+    const answers = await Promise.all(checkouts)
+    expect(answers.filter((response) => response.status === 303)).toHaveLength(1)
+    const refused = answers.filter((response) => response.status === 409)
+    expect(refused).toHaveLength(18)
+    expect(await refused[0]!.text()).toContain('Your payment page is already opening')
+    expect(stripe.named('customer')).toHaveLength(1)
+    expect((await Promise.all(messages)).map((response) => response.status)).toEqual(Array(30).fill(200))
+    for (const buyer of buyers) expect((await state(buyer.id)).state).toBe('paid')
+    // Given back: the next one gets through
+    expect((await database.pool.query('select key from leases')).rows).toEqual([])
+  })
+
+  it('never save an older state over a newer one', async () => {
+    const user = await buyer()
+    stripe.subscribe(user.sub, user.customer)
+    const slow = holdFirstFetch()
+    const older = deliver('customer.subscription.updated', about(user))
+    await slow.fetching
+    stripe.subscribe(user.sub, user.customer, { status: 'canceled' })
+    const newer = deliver('customer.subscription.deleted', about(user))
+    await sleep(300)
+    slow.finish()
+    expect([(await older).status, (await newer).status]).toEqual([200, 200])
+    expect((await state(user.id)).state).toBe('none')
+  })
+
+  it('handle a message once when it comes twice at the same time', async () => {
+    const user = await buyer()
+    stripe.subscribe(user.sub, user.customer)
+    const slow = holdFirstFetch()
+    const id = `evt_twice_${user.id}`
+    const first = deliver('customer.subscription.created', about(user), { id })
+    await slow.fetching
+    const second = deliver('customer.subscription.created', about(user), { id })
+    await sleep(300)
+    slow.finish()
+    expect([(await first).status, (await second).status]).toEqual([200, 200])
+    expect(stripe.named('retrieve')).toHaveLength(1)
+  })
+
+  it('save nothing once the lease is no longer ours', async () => {
+    const user = await buyer()
+    stripe.subscribe(user.sub, user.customer)
+    // As if ours ran out, and another message took over and finished
+    stripe.state.retrieving = () => database.pool.query('delete from leases')
+    const id = `evt_lost_${user.id}`
+    expect((await deliver('customer.subscription.created', about(user), { id })).status).toBe(500)
+    expect((await state(user.id)).state).toBe('none')
+    expect((await database.pool.query('select 1 from payment_events where id = $1', [id])).rowCount).toBe(0)
+  })
+
+  it('time out after 8 seconds, with one more try', () => {
+    const client = stripeClient('sk_test_not_a_key') as any
+    expect(client.getApiField('timeout')).toBe(8000)
+    expect(client.getMaxNetworkRetries()).toBe(1)
+  })
+})
+
+describe('a first payment that did not finish', () => {
+  it('leaves the plan buttons, so that it can be tried again', async () => {
+    const user = await buyer()
+    stripe.subscribe(user.sub, user.customer, { status: 'incomplete' })
+    await deliver('customer.subscription.created', about(user))
+    const page = await (await site.get('/account/plan', user)).text()
+    expect(page).toContain('Waiting for confirmation')
+    expect(page).toContain('action="/account/checkout"')
   })
 })

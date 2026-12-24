@@ -61,7 +61,7 @@ export function testApp(
     request('POST', path, options, new URLSearchParams(form).toString(), 'application/x-www-form-urlencoded')
 
   /** Invites someone, signs them up, and returns their cookie and id */
-  async function signUp(email = `${randomUUID()}@example.com`, ip = randomUUID()) {
+  async function signUp(email: string = `${randomUUID()}@example.com`, ip: string = randomUUID()) {
     const invite = await createInvite(pool, email)
     const response = await post('/sign-up', { invite, password: PASSWORD }, { ip })
     expect(response.status).toBe(303)

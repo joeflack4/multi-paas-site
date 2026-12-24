@@ -69,7 +69,8 @@ export interface NodeRequestView {
 // landing.tsx   Landing({ page })
 // auth.tsx      SignIn({ page, errors, email? })              posts email, password to /sign-in
 //               SignUp({ page, errors, invite })              posts invite (token), password to /sign-up
-//                 invite: { token: string, email: string } | null   (null: no valid invitation, so explain)
+//                 invite: { token: string, email: string } | null   (null: ask for the code, and post
+//                                                             invite to /sign-up/open)
 // account.tsx   Overview({ page, plan, requests })            /account: first steps, their plan, their requests
 //               Plans({ page, plan, notice? })                /account/plan: posts plan to /account/checkout,
 //                                                             and to /account/portal to manage it

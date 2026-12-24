@@ -29,10 +29,7 @@ const schema = z.object({
   AUTH_SECRET: optional,
   STRIPE_SECRET_KEY: optional,
   STRIPE_WEBHOOK_SECRET: optional,
-  ALLOW_LIVE_PAYMENTS: z.string().optional(),
   CONTACT_URL: optional,
-  SEARCH_ENGINES: optional,
-  TRUST_PROXY: optional,
   CONTROL_URL: optional,
   CONTROL_SIGNING_KEY: optional,
   CONTROL_KEY_ID: optional,
@@ -56,9 +53,24 @@ function signingKey(value: string) {
 export function loadConfig(env: Record<string, string | undefined>): Config {
   const vars = schema.parse(env)
   const problems: string[] = []
+  const production = env.NODE_ENV === 'production'
+
+  // Exactly as written: a near miss must not be a silent no
+  const word = (name: string, ...words: string[]) => {
+    const value = env[name] || undefined
+    if (value !== undefined && !words.includes(value)) problems.push(`${name} must be ${words.join(' or ')}, or empty`)
+    return value
+  }
+  const allowLive = word('ALLOW_LIVE_PAYMENTS', 'true', 'false') === 'true'
+  const searchEngines = word('SEARCH_ENGINES', 'allow') === 'allow'
+  const proxy = word('TRUST_PROXY', 'true', 'false')
+  if (production && proxy === undefined) problems.push('TRUST_PROXY must be true or false in production')
 
   const url = parseUrl(vars.APP_URL ?? 'http://localhost:3300')
   const local = url !== null && isLocal(url)
+  // Only a localhost address that was given counts in production, not the default one
+  const development = local && (!production || vars.APP_URL !== undefined)
+  if (production && !vars.APP_URL) problems.push('APP_URL is missing')
   if (!url || !['http:', 'https:'].includes(url.protocol)) problems.push('APP_URL must be an http or https address')
   else {
     if (url.protocol !== 'https:' && !local) problems.push('APP_URL must use https, except on localhost')
@@ -73,9 +85,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (!vars.DATABASE_URL) problems.push('DATABASE_URL is missing')
   else if (!/^postgres(ql)?:\/\//.test(vars.DATABASE_URL)) problems.push('DATABASE_URL must start with postgres://')
 
-  const authSecret = vars.AUTH_SECRET ?? (local ? DEV_SECRET : '')
+  const authSecret = vars.AUTH_SECRET ?? (development ? DEV_SECRET : '')
   if (authSecret.length < 32) problems.push('AUTH_SECRET must be at least 32 characters')
-  else if (authSecret === DEV_SECRET && !local) problems.push('AUTH_SECRET is the development value: make a new one')
+  else if (authSecret === DEV_SECRET && !development) problems.push('AUTH_SECRET is the development value: make a new one')
 
   const key = vars.STRIPE_SECRET_KEY
   const webhookSecret = vars.STRIPE_WEBHOOK_SECRET
@@ -84,7 +96,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (key) {
     payments = /^(sk|rk)_test_/.test(key) ? 'test' : 'live'
     if (key.startsWith('sk_org_')) problems.push('STRIPE_SECRET_KEY is an organization key, which is never accepted')
-    else if (payments === 'live' && env.ALLOW_LIVE_PAYMENTS !== 'true') {
+    else if (payments === 'live' && !allowLive) {
       problems.push('STRIPE_SECRET_KEY is not a test key. Real payments are off unless ALLOW_LIVE_PAYMENTS=true')
     }
   }
@@ -123,8 +135,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     stripe: key && webhookSecret ? { secretKey: key, webhookSecret } : null,
     payments,
     contactUrl: contact ?? null,
-    searchEngines: vars.SEARCH_ENGINES === 'allow',
-    trustProxy: vars.TRUST_PROXY === 'true',
+    searchEngines,
+    trustProxy: proxy === 'true',
     control,
   }
 }

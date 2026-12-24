@@ -5,16 +5,16 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import type { Child } from 'hono/jsx'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import { createAuth, PASSWORD_MAX, PASSWORD_MIN } from './auth.js'
+import { createAuth, PASSWORD_MAX, PASSWORD_MIN, TooBusy } from './auth.js'
 import type { Config } from './config.js'
 import { createControlLink, type ControlLink } from './control/link.js'
 import type { Pool } from './db.js'
 import { claimInvite, findInvite, releaseInvite } from './invites.js'
-import { createLimiter, LIMITS, type Rule } from './limits.js'
+import { createKnownSignIns, createLimiter, LIMITS, type Rule } from './limits.js'
 import { createNodeRequests } from './nodes.js'
 import { planStateFor } from './payments/plan.js'
 import type { Standin } from './payments/standin.js'
-import type { Payments } from './payments/types.js'
+import { CheckoutBusy, type Payments } from './payments/types.js'
 import { BadWebhook, handleWebhook } from './payments/webhook.js'
 import { findPlan } from './plans.js'
 import { clientAddress, originCheck, securityHeaders, WEBHOOK_PATH } from './security.js'
@@ -43,7 +43,7 @@ const PUBLIC = fileURLToPath(new URL('../public', import.meta.url))
 
 // Logs name only these shapes, so that no id, token or typed text reaches them
 const ROUTES = [
-  '/', '/guide', '/sign-in', '/sign-up', '/sign-out', '/account', '/account/plan', '/account/checkout',
+  '/', '/guide', '/sign-in', '/sign-up', '/sign-up/open', '/sign-out', '/account', '/account/plan', '/account/checkout',
   '/account/portal', '/nodes/new', '/nodes', '/standin/portal', '/api/health', '/robots.txt', '/favicon.svg',
   WEBHOOK_PATH,
 ]
@@ -59,6 +59,7 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
   const auth = createAuth(pool, config)
   const nodes = createNodeRequests(pool, payments.mode)
   const hit = createLimiter(pool, config.authSecret)
+  const known = createKnownSignIns(pool, config.authSecret)
 
   const pageFor = (c: C): Page => ({
     email: c.get('user')?.email ?? null,
@@ -130,7 +131,16 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
     if (c.req.method === 'GET') await currentUser(c).catch(() => null)
     return notFound(c)
   })
-  app.onError((_error, c) => problem(c, 500, 'Something went wrong', 'Please try again in a moment.'))
+  app.onError((error, c) => {
+    if (error instanceof CheckoutBusy) {
+      return problem(c, 409, 'Please wait', 'Your payment page is already opening. Please wait a moment, then try again.')
+    }
+    if (error instanceof TooBusy) {
+      c.header('Retry-After', '5')
+      return problem(c, 503, 'Busy', 'Many people are signing in just now. Please try again in a moment.')
+    }
+    return problem(c, 500, 'Something went wrong', 'Please try again in a moment.')
+  })
 
   app.get('/api/health', async (c) => {
     try {
@@ -174,7 +184,8 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
     const stop =
       (await limited(c, LIMITS.signInAddress, address)) ??
       (await limited(c, LIMITS.signInPair, email, address)) ??
-      (await limited(c, LIMITS.signInEmail, email))
+      // Others can use this one up, so it doesn't stop an address that the owner has used
+      ((await known.has(email, address)) ? null : await limited(c, LIMITS.signInEmail, email))
     if (stop) return stop
     const cookies =
       email && password && password.length <= PASSWORD_MAX ? await auth.signIn(email, password) : null
@@ -182,28 +193,44 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
       const errors = { form: 'Wrong email or password.' }
       return send(c, <SignIn page={pageFor(c)} errors={errors} email={email} />, 400)
     }
+    await known.add(email, address)
     forward(c, cookies)
     return c.redirect('/account', 303)
   })
 
   app.get('/sign-up', async (c) => {
     if (await currentUser(c)) return c.redirect('/account', 303)
-    const token = c.req.query('invite') ?? ''
-    const email = token ? await findInvite(pool, token) : null
-    return send(c, <SignUp page={pageFor(c)} errors={{}} invite={email ? { token, email } : null} />)
+    return send(c, <SignUp page={pageFor(c)} errors={{}} invite={null} />)
+  })
+
+  /** The sign-up form for a good invitation, else the page that asks for the code */
+  async function signUpPage(c: C, token: string, errors: Record<string, string> = {}) {
+    const email = await findInvite(pool, token)
+    if (email) {
+      const status = Object.keys(errors).length ? 400 : 200
+      return send(c, <SignUp page={pageFor(c)} errors={errors} invite={{ token, email }} />, status)
+    }
+    const form = errors.form ?? "This code can't be used. It may be incomplete, already used or too old."
+    return send(c, <SignUp page={pageFor(c)} errors={{ form }} invite={null} />, 400)
+  }
+
+  // The token comes in the form, never in an address, which logs would keep
+  app.post('/sign-up/open', async (c) => {
+    if (await currentUser(c)) return c.redirect('/account', 303)
+    const stop = await limited(c, LIMITS.openInvite, clientAddress(c, config.trustProxy))
+    if (stop) return stop
+    return signUpPage(c, (await form(c))('invite').trim())
   })
 
   app.post('/sign-up', async (c) => {
     await currentUser(c)
-    const stop = await limited(c, LIMITS.signUp, clientAddress(c, config.trustProxy))
+    const address = clientAddress(c, config.trustProxy)
+    const stop = await limited(c, LIMITS.signUp, address)
     if (stop) return stop
     const field = await form(c)
     const token = field('invite')
     const password = field('password')
-    const again = async (errors: Record<string, string>) => {
-      const email = await findInvite(pool, token)
-      return send(c, <SignUp page={pageFor(c)} errors={errors} invite={email ? { token, email } : null} />, 400)
-    }
+    const again = (errors: Record<string, string>) => signUpPage(c, token, errors)
     if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) {
       return again({ password: `Use ${PASSWORD_MIN} to ${PASSWORD_MAX} characters.` })
     }
@@ -213,10 +240,12 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
     let account: Awaited<ReturnType<typeof auth.signUp>>
     try {
       account = await auth.signUp(email, password)
-    } catch {
+    } catch (error) {
       await releaseInvite(pool, token)
+      if (error instanceof TooBusy) throw error
       return again({ form: "We couldn't make the account. If you already have one, sign in." })
     }
+    await known.add(email, address)
     forward(c, account.cookies)
     await link.customer(account.userId, payments.mode)
     return c.redirect('/account', 303)

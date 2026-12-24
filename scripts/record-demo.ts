@@ -39,6 +39,8 @@ if (!short) {
 }
 
 await page.goto(link)
+// The page takes the token from the link and opens the form by itself
+await page.waitForSelector('input[name=password]')
 await pause(900)
 await type('input[name=password]', 'a made-up password')
 await page.locator('main button[type=submit]').click()

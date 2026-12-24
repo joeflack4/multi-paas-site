@@ -8,16 +8,24 @@ export type Db = pg.Pool | pg.PoolClient
 // Works from src/ and from dist/
 const MIGRATIONS = new URL('../migrations/', import.meta.url)
 
+// The query that is running or comes next fails, so there is nothing more to do
+const ignore = () => {}
+
 export function createPool(connectionString: string) {
   const pool = new pg.Pool({ connectionString, connectionTimeoutMillis: 10_000 })
   // An idle connection that drops must not stop the server
   pool.on('error', () => console.error(JSON.stringify({ error: 'database connection lost' })))
+  // Nor one that someone has out, such as Better Auth: the pool takes its own listener away meanwhile
+  pool.on('acquire', (client) => client.on('error', ignore))
+  pool.on('release', (_error, client) => client.removeListener('error', ignore))
   return pool
 }
 
 export async function transaction<T>(pool: Pool, work: (client: pg.PoolClient) => Promise<T>) {
   const client = await pool.connect()
   let broken = false
+  const lost = () => void (broken = true)
+  client.on('error', lost)
   try {
     await client.query('begin')
     const result = await work(client)
@@ -27,6 +35,7 @@ export async function transaction<T>(pool: Pool, work: (client: pg.PoolClient) =
     await client.query('rollback').catch(() => (broken = true))
     throw error
   } finally {
+    client.removeListener('error', lost)
     client.release(broken)
   }
 }
@@ -34,6 +43,7 @@ export async function transaction<T>(pool: Pool, work: (client: pg.PoolClient) =
 export async function migrate(pool: Pool) {
   const files = (await readdir(MIGRATIONS)).filter((file) => file.endsWith('.sql')).sort()
   const client = await pool.connect()
+  client.on('error', ignore)
   try {
     await client.query("select pg_advisory_lock(hashtext('multipaas:migrate'))")
     await client.query(
@@ -54,6 +64,7 @@ export async function migrate(pool: Pool) {
     }
   } finally {
     // Closing the connection also frees the lock
+    client.removeListener('error', ignore)
     client.release(true)
   }
 }

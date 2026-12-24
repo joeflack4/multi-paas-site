@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createInvite } from '../src/invites.js'
 import { cookieOf, nodeForm, PASSWORD, testApp, testDatabase } from './helpers.js'
@@ -18,8 +19,9 @@ const ip = () => `10.9.0.${next++}`
 describe('invitations', () => {
   it('work once, and the email from the form is ignored', async () => {
     const invite = await createInvite(database.pool, 'Invited@Example.com')
-    const page = await (await site.get(`/sign-up?invite=${invite}`)).text()
+    const page = await (await site.post('/sign-up/open', { invite }, { ip: ip() })).text()
     expect(page).toContain('invited@example.com')
+    expect(page).toContain(`name="invite" value="${invite}"`)
     const form = { invite, password: PASSWORD, email: 'intruder@example.com' }
     expect((await site.post('/sign-up', form, { ip: ip() })).status).toBe(303)
     expect(await count('invited@example.com')).toBe(1)
@@ -55,6 +57,54 @@ describe('invitations', () => {
     expect((await site.post('/sign-up', { invite: again, password: PASSWORD }, { ip: ip() })).status).toBe(400)
     const { rows } = await database.pool.query('select count(*)::int as n from invites where used_at is null')
     expect(rows[0].n).toBeGreaterThan(0)
+  })
+})
+
+describe('invitation links', () => {
+  it('ask for the code on a page that is the same for everyone, and ignore a query', async () => {
+    const invite = await createInvite(database.pool, 'query@example.com')
+    for (const path of ['/sign-up', `/sign-up?invite=${invite}`]) {
+      const page = await (await site.get(path)).text()
+      expect(page).toContain('action="/sign-up/open"')
+      expect(page).toContain('Invitation code')
+      expect(page).toContain('src="/static/invite.js"')
+      expect(page).not.toContain('query@example.com')
+    }
+    expect((await site.get('/static/invite.js')).status).toBe(200)
+    for (const path of ['/', '/sign-in']) expect(await (await site.get(path)).text()).not.toContain('invite.js')
+  })
+
+  it('open the form with a right code only', async () => {
+    const invite = await createInvite(database.pool, 'code@example.com')
+    const good = await site.post('/sign-up/open', { invite: ` ${invite}\n` }, { ip: ip() })
+    expect(good.status).toBe(200)
+    expect(await good.text()).toContain(`value="${invite}"`)
+    const bad = await site.post('/sign-up/open', { invite: 'wrong' }, { ip: ip() })
+    expect(bad.status).toBe(400)
+    const page = await bad.text()
+    expect(page).toContain("can&#39;t be used")
+    expect(page).not.toContain('invite.js')
+    const user = await site.signUp()
+    const again = await site.post('/sign-up/open', { invite }, { ...user, ip: ip() })
+    expect(again.headers.get('location')).toBe('/account')
+  })
+
+  it('count opening apart from signing up', async () => {
+    const from = ip()
+    const invite = await createInvite(database.pool, 'often@example.com')
+    for (let i = 0; i < 10; i++) expect((await site.post('/sign-up/open', { invite }, { ip: from })).status).toBe(200)
+    expect((await site.post('/sign-up/open', { invite }, { ip: from })).status).toBe(429)
+    expect((await site.post('/sign-up', { invite, password: PASSWORD }, { ip: from })).status).toBe(303)
+  })
+
+  it('are printed with the token after #, and the code beside them', () => {
+    const output = execFileSync(process.execPath, ['--import', 'tsx', 'scripts/invite.ts', 'script@example.com'], {
+      encoding: 'utf8',
+      env: { ...process.env, DATABASE_URL: database.url, APP_URL: 'https://site.example' },
+    })
+    const token = output.match(/https:\/\/site\.example\/sign-up#invite=([\w-]{43})\n/)![1]!
+    expect(output.split('\n')).toContain(token)
+    expect(output).not.toContain('?invite')
   })
 })
 
@@ -114,7 +164,7 @@ describe('sessions', () => {
   it('keep emails, tokens and form text out of the log', async () => {
     const own = testApp(database)
     const invite = await createInvite(database.pool, 'private@example.com')
-    await own.get(`/sign-up?invite=${invite}`)
+    await own.post('/sign-up/open', { invite }, { ip: ip() })
     const signed = await own.post('/sign-up', { invite, password: PASSWORD }, { ip: ip() })
     const cookie = cookieOf(signed)
     const made = await own.post('/nodes', nodeForm({ name: 'Private name' }), { cookie })

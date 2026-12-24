@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import type { Context, MiddlewareHandler } from 'hono'
 import { getConnInfo } from '@hono/node-server/conninfo'
 import type { Config } from './config.js'
@@ -45,14 +46,32 @@ export function originCheck(config: Config, refuse: (c: Context) => Response | P
   }
 }
 
+/** What the limits count as one address: an IPv4 address, or an IPv6 /64, which one client often has to itself */
+export function addressGroup(address: string) {
+  const plain = address.split('%')[0]!
+  if (isIP(plain) !== 6) return address
+  // The URL parser writes every notation in one way, in groups of hex digits
+  const [head, tail] = new URL(`http://[${plain}]`).hostname.slice(1, -1).split('::')
+  const start = head ? head.split(':') : []
+  const end = tail ? tail.split(':') : []
+  const zeros: string[] = Array(8 - start.length - end.length).fill('0')
+  const groups = [...start, ...zeros, ...end]
+  // An IPv4 address written as IPv6
+  if (groups.slice(0, 6).join(':') === '0:0:0:0:0:ffff') {
+    const [high, low] = groups.slice(6).map((group) => parseInt(group, 16)) as [number, number]
+    return [high >> 8, high & 255, low >> 8, low & 255].join('.')
+  }
+  return `${groups.slice(0, 4).join(':')}::/64`
+}
+
 export function clientAddress(c: Context, trustProxy: boolean) {
   if (trustProxy) {
     // Only the last entry was added by our own proxy. The client can write the others.
     const last = c.req.header('x-forwarded-for')?.split(',').at(-1)?.trim()
-    if (last) return last
+    if (last) return addressGroup(last)
   }
   try {
-    return getConnInfo(c).remote.address ?? 'unknown'
+    return addressGroup(getConnInfo(c).remote.address ?? 'unknown')
   } catch {
     return 'unknown'
   }
