@@ -2,7 +2,9 @@
 
 The public site for [MultiPaaS](https://github.com/joeflack4/MultiPaaS). It explains MultiPaaS, and an invited person can sign up, choose a plan, pay, and ask for their own copy (a node). A person sets the node up: this site creates nothing.
 
-**Status:** works on your own computer. It isn't online. Payments are a stand-in until there are Stripe test keys, and real payments are off.
+**Live:** https://multipaas-site-358109219573.us-central1.run.app. The first visit after a quiet time takes a moment longer.
+
+**Status:** early, and hidden from search engines. Sign-up is by invitation. Payments are a stand-in until there are Stripe test keys, and real payments are off.
 
 ![Signing up, choosing a plan and asking for a node](docs/media/pr/first-version/demo.gif)
 
@@ -30,6 +32,17 @@ npm run invite -- you@example.com
 | `npm test`, `npm run typecheck` | Tests |
 
 Settings are in [.env.example](.env.example). All may stay empty on your own computer.
+
+## The live site
+
+Merging to `main` tests and deploys it to Cloud Run ([workflow](.github/workflows/ci.yml)). Its database is on Neon, and its secrets are in Google Secret Manager. For the owner, with `gcloud` signed in:
+
+```bash
+scripts/live.sh invite someone@example.com
+scripts/live.sh requests
+```
+
+**Before anyone but Joe signs up,** it needs a [privacy notice](https://github.com/joeflack4/multi-paas-site/issues/8).
 
 ## More
 
