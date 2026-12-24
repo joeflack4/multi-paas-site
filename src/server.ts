@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { createApp } from './app.js'
 import { loadConfig } from './config.js'
+import { createControlLink } from './control/link.js'
 import { createPool, migrate } from './db.js'
 import { createPayments } from './payments/index.js'
 
@@ -11,9 +12,12 @@ export async function start(env: Record<string, string | undefined>) {
   const config = loadConfig(env)
   const pool = createPool(config.databaseUrl)
   await migrate(pool)
-  const app = createApp({ config, pool, payments: createPayments(config, pool) })
+  const link = createControlLink(pool, config)
+  const app = createApp({ config, pool, payments: createPayments(config, pool), link })
   const server = serve({ fetch: app.fetch, port: config.port, hostname: '0.0.0.0' })
   await new Promise<void>((resolve, reject) => server.once('listening', resolve).once('error', reject))
+
+  link.start()
 
   let stopping: Promise<void> | undefined
   const stop = () =>
@@ -25,7 +29,9 @@ export async function start(env: Record<string, string | undefined>) {
         resolve()
       })
       if ('closeIdleConnections' in server) server.closeIdleConnections()
-    }).then(() => pool.end()))
+    })
+      .then(() => link.stop())
+      .then(() => pool.end()))
   return { config, stop }
 }
 

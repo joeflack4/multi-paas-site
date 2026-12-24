@@ -42,7 +42,7 @@ const { config, stop } = await start({ ...process.env, DATABASE_URL: databaseUrl
   throw error
 })
 if (!process.env.DATABASE_URL) {
-  writeFileSync(RUNNING, JSON.stringify({ databaseUrl, appUrl: config.appUrl }), { mode: 0o600 })
+  writeFileSync(RUNNING, JSON.stringify({ databaseUrl, appUrl: config.appUrl, control: Boolean(config.control) }), { mode: 0o600 })
 }
 
 console.log(`\nThe site: ${config.appUrl}   (payments: ${config.payments})`)

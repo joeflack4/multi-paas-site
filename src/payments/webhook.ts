@@ -1,4 +1,5 @@
 import type Stripe from 'stripe'
+import { queuePayment } from '../control/outbox.js'
 import { transaction, type Pool } from '../db.js'
 import type { Payments } from './types.js'
 
@@ -46,10 +47,10 @@ export async function handleWebhook(pool: Pool, payments: Payments, rawBody: str
 
   await transaction(pool, async (db) => {
     await db.query('select pg_advisory_xact_lock(hashtext($1))', [`customer:${customer}`])
-    const known = await db.query('select 1 from payment_customers where customer_id = $1 and mode = $2', [
-      customer,
-      payments.mode,
-    ])
+    const known = await db.query<{ user_id: string }>(
+      'select user_id from payment_customers where customer_id = $1 and mode = $2',
+      [customer, payments.mode],
+    )
     if (!known.rowCount) return
     const fresh = await db.query('insert into payment_events (id, type) values ($1, $2) on conflict (id) do nothing', [
       event.id,
@@ -67,5 +68,6 @@ export async function handleWebhook(pool: Pool, payments: Payments, rawBody: str
        where subscriptions.customer_id = $2`,
       [now.id, now.customerId, now.plan, now.status, now.endsAt, now.periodEndsAt],
     )
+    await queuePayment(db, known.rows[0]!.user_id, payments.mode)
   })
 }

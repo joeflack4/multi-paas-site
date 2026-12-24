@@ -7,8 +7,11 @@ if (id && !STATUSES.includes(status as NodeStatus)) {
   console.error(`Use: npm run requests -- [<id> <${STATUSES.join('|')}> ["note"]]`)
   process.exit(1)
 }
-const { pool } = await openDatabase()
-if (id) {
+const { pool, control } = await openDatabase()
+if (id && control) {
+  console.error('MultiPaaS Control is connected, so it decides. Nothing was changed.')
+  process.exitCode = 1
+} else if (id) {
   // Without a new note, the old one stays
   const old = await pool.query('select note from node_requests where id::text = $1', [id])
   const saved = await createNodeRequests(pool).setStatus(id, status as NodeStatus, note ?? old.rows[0]?.note ?? null)

@@ -39,7 +39,15 @@ export const DATA_LOCATION = {
   other: 'Somewhere else, or not sure',
 } as const
 
-export type NodeStatus = 'received' | 'in_review' | 'setting_up' | 'ready' | 'declined'
+export const SENSITIVE_DATA = {
+  none: 'No',
+  personal: 'Personal details, such as names or addresses',
+  financial: 'Financial data',
+  health: 'Health data',
+  unsure: "I'm not sure",
+} as const
+
+export type NodeStatus = 'received' | 'in_review' | 'needs_customer' | 'setting_up' | 'ready' | 'declined' | 'cancelled'
 
 export interface NodeRequestView {
   id: string
@@ -47,7 +55,10 @@ export interface NodeRequestView {
   purpose: string
   expectedUse: keyof typeof EXPECTED_USE
   dataLocation: keyof typeof DATA_LOCATION
+  sensitiveData: keyof typeof SENSITIVE_DATA
   status: NodeStatus
+  /** Where the node is, once it's ready */
+  nodeUrl: string | null
   note: string | null
   createdAt: Date
   updatedAt: Date
@@ -66,7 +77,7 @@ export interface NodeRequestView {
 //               StandInCheckout({ page, planId, checkoutId }) posts to /standin/checkout/<id> with answer=pay|cancel
 //               StandInPortal({ page, plan })                 posts to /standin/portal with answer=cancel|resume|fail
 // nodes.tsx     NewNode({ page, formId, errors, values })     /nodes/new: posts form_id, name, purpose,
-//                                                             expected_use, data_location to /nodes
+//                                                             expected_use, data_location, sensitive_data to /nodes
 //               NodePage({ page, request })                   /nodes/<id>
 // guide.tsx     Guide({ page })                               /guide: getting started, public
 // problem.tsx   Problem({ page, status, title, text })        404, 429, 500 and so on

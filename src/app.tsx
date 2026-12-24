@@ -7,6 +7,7 @@ import type { Child } from 'hono/jsx'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { createAuth, PASSWORD_MAX, PASSWORD_MIN } from './auth.js'
 import type { Config } from './config.js'
+import { createControlLink, type ControlLink } from './control/link.js'
 import type { Pool } from './db.js'
 import { claimInvite, findInvite, releaseInvite } from './invites.js'
 import { createLimiter, LIMITS, type Rule } from './limits.js'
@@ -30,6 +31,8 @@ export interface Deps {
   pool: Pool
   payments: Payments
   log?: (line: string) => void
+  /** The link to MultiPaaS Control, when the server also runs its timer */
+  link?: ControlLink
 }
 
 type User = { id: string; email: string }
@@ -51,10 +54,10 @@ const routeName = (path: string) => {
   return path.startsWith('/static/') ? '/static/*' : 'other'
 }
 
-export function createApp({ config, pool, payments, log = console.log }: Deps) {
+export function createApp({ config, pool, payments, log = console.log, link = createControlLink(pool, config, log) }: Deps) {
   const app = new Hono<Env>()
   const auth = createAuth(pool, config)
-  const nodes = createNodeRequests(pool)
+  const nodes = createNodeRequests(pool, payments.mode)
   const hit = createLimiter(pool, config.authSecret)
 
   const pageFor = (c: C): Page => ({
@@ -80,6 +83,7 @@ export function createApp({ config, pool, payments, log = console.log }: Deps) {
     const { user, cookies } = await auth.session(c.req.header('cookie'))
     forward(c, cookies)
     c.set('user', user)
+    if (user && c.req.method === 'GET') await link.pageView()
     return user
   }
 
@@ -206,14 +210,15 @@ export function createApp({ config, pool, payments, log = console.log }: Deps) {
     // The email comes from the invitation, never from the form
     const email = await claimInvite(pool, token)
     if (!email) return again({ form: "This invitation can't be used." })
-    let cookies: string[]
+    let account: Awaited<ReturnType<typeof auth.signUp>>
     try {
-      cookies = await auth.signUp(email, password)
+      account = await auth.signUp(email, password)
     } catch {
       await releaseInvite(pool, token)
       return again({ form: "We couldn't make the account. If you already have one, sign in." })
     }
-    forward(c, cookies)
+    forward(c, account.cookies)
+    await link.customer(account.userId, payments.mode)
     return c.redirect('/account', 303)
   })
 
@@ -225,6 +230,8 @@ export function createApp({ config, pool, payments, log = console.log }: Deps) {
   app.get('/account', async (c) => {
     const user = await signedIn(c)
     if (user instanceof Response) return user
+    await link.customer(user.id, payments.mode)
+    await link.ask(user.id)
     const [plan, requests] = await Promise.all([planStateFor(pool, user.id, payments.mode), nodes.list(user.id)])
     return send(c, <Overview page={pageFor(c)} plan={plan} requests={requests} />)
   })
@@ -278,9 +285,13 @@ export function createApp({ config, pool, payments, log = console.log }: Deps) {
       purpose: field('purpose'),
       expected_use: field('expected_use'),
       data_location: field('data_location'),
+      sensitive_data: field('sensitive_data'),
     }
     const result = await nodes.create(user.id, values)
-    if ('id' in result) return c.redirect(`/nodes/${result.id}`, 303)
+    if ('id' in result) {
+      await link.soon()
+      return c.redirect(`/nodes/${result.id}`, 303)
+    }
     const formId = result.errors.form ? randomUUID() : values.form_id
     return send(c, <NewNode page={pageFor(c)} formId={formId} errors={result.errors} values={values} />, 400)
   })
@@ -288,7 +299,11 @@ export function createApp({ config, pool, payments, log = console.log }: Deps) {
   app.get('/nodes/:id', async (c) => {
     const user = await signedIn(c)
     if (user instanceof Response) return user
-    const request = await nodes.get(user.id, c.req.param('id'))
+    let request = await nodes.get(user.id, c.req.param('id'))
+    if (request) {
+      await link.ask(user.id, request.id)
+      request = await nodes.get(user.id, request.id)
+    }
     return request ? send(c, <NodePage page={pageFor(c)} request={request} />) : notFound(c)
   })
 
@@ -310,6 +325,7 @@ export function createApp({ config, pool, payments, log = console.log }: Deps) {
       const answer = (await form(c))('answer')
       if (answer !== 'pay' && answer !== 'cancel') return notFound(c)
       if (!(await standin.answerCheckout(user.id, c.req.param('id'), answer))) return notFound(c)
+      await link.soon()
       return c.redirect(`/account/plan?from=${answer === 'pay' ? 'checkout' : 'cancelled'}`, 303)
     })
 
@@ -327,6 +343,7 @@ export function createApp({ config, pool, payments, log = console.log }: Deps) {
       const answer = (await form(c))('answer')
       if (answer !== 'cancel' && answer !== 'resume' && answer !== 'fail') return notFound(c)
       if (!(await standin.answerPortal(user.id, answer))) return notFound(c)
+      await link.soon()
       return c.redirect('/account/plan', 303)
     })
   }
@@ -342,6 +359,7 @@ export function createApp({ config, pool, payments, log = console.log }: Deps) {
       if (wait) c.header('Retry-After', String(wait))
       return c.body(null, wait ? 429 : 400)
     }
+    await link.soon()
     return c.body(null, 200)
   })
 

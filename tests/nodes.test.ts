@@ -35,13 +35,15 @@ describe('node requests', () => {
 
   it.each([
     { name: 'a' },
-    { name: 'a'.repeat(81) },
+    { name: 'a'.repeat(61) },
     { name: 'two\nlines' },
     { purpose: 'too short' },
     { purpose: 'a'.repeat(2001) },
     { purpose: 'a null \u0000 character here' },
     { expected_use: 'constructor' },
     { data_location: '' },
+    { sensitive_data: '' },
+    { sensitive_data: 'toString' },
     { form_id: 'not-a-uuid' },
   ] as Record<string, string>[])('refuse bad input %o', async (fields) => {
     const user = await site.signUp()

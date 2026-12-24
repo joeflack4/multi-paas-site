@@ -1,17 +1,21 @@
 import { z } from 'zod'
+import { queueNode } from './control/outbox.js'
 import { transaction, type Pool } from './db.js'
-import { DATA_LOCATION, EXPECTED_USE, type FormErrors, type NodeRequestView, type NodeStatus } from './views/types.js'
+import type { Mode } from './payments/types.js'
+import { DATA_LOCATION, EXPECTED_USE, SENSITIVE_DATA, type FormErrors, type NodeRequestView, type NodeStatus } from './views/types.js'
 
-export const STATUSES: NodeStatus[] = ['received', 'in_review', 'setting_up', 'ready', 'declined']
+export const STATUSES: NodeStatus[] = [
+  'received', 'in_review', 'needs_customer', 'setting_up', 'ready', 'declined', 'cancelled',
+]
 const MAX_OPEN = 5
 
-export type NodeForm = Record<'form_id' | 'name' | 'purpose' | 'expected_use' | 'data_location', string>
+export type NodeForm = Record<'form_id' | 'name' | 'purpose' | 'expected_use' | 'data_location' | 'sensitive_data', string>
 
 export interface NodeRequests {
   create(userId: string, form: NodeForm): Promise<{ id: string } | { errors: FormErrors }>
   list(userId: string): Promise<NodeRequestView[]>
   get(userId: string, id: string): Promise<NodeRequestView | null>
-  /** For Joe, not for clients: false when there is no such request */
+  /** For Joe, not for clients, while Control isn't connected: false when there is no such request */
   setStatus(id: string, status: NodeStatus, note: string | null): Promise<boolean>
 }
 
@@ -22,21 +26,22 @@ const CONTROL = /\p{Cc}/u
 const CONTROL_BUT_LINES = /[^\P{Cc}\n\t]/u
 
 const schema = z.object({
-  name: length(2, 80, 'Use 2 to 80 characters').refine((value) => !CONTROL.test(value), 'Use plain text'),
+  name: length(2, 60, 'Use 2 to 60 characters').refine((value) => !CONTROL.test(value), 'Use plain text'),
   purpose: length(10, 2000, 'Use 10 to 2000 characters').refine(
     (value) => !CONTROL_BUT_LINES.test(value),
     'Use plain text',
   ),
   expected_use: z.enum(Object.keys(EXPECTED_USE) as [keyof typeof EXPECTED_USE], 'Choose one'),
   data_location: z.enum(Object.keys(DATA_LOCATION) as [keyof typeof DATA_LOCATION], 'Choose one'),
+  sensitive_data: z.enum(Object.keys(SENSITIVE_DATA) as [keyof typeof SENSITIVE_DATA], 'Choose one'),
 })
 
-const COLUMNS = `id, name, purpose, expected_use as "expectedUse", data_location as "dataLocation", status, note,
+const COLUMNS = `id, name, purpose, expected_use as "expectedUse", data_location as "dataLocation",
+  sensitive_data as "sensitiveData", status, note, node_url as "nodeUrl",
   created_at as "createdAt", updated_at as "updatedAt"`
 
-// Requests live in our own database for now. MultiPaaS Control will connect here: create() would tell it
-// about a new request, and it would report progress through setStatus().
-export function createNodeRequests(pool: Pool): NodeRequests {
+// create() also queues the request for MultiPaaS Control. Once that is connected, Control decides the status.
+export function createNodeRequests(pool: Pool, mode: Mode = 'standin'): NodeRequests {
   return {
     async create(userId, form) {
       const parsed = schema.safeParse({
@@ -60,17 +65,18 @@ export function createNodeRequests(pool: Pool): NodeRequests {
         if (sent.rows[0]) return { id: sent.rows[0].id }
         const open = await db.query<{ count: number }>(
           `select count(*)::int as count from node_requests
-           where user_id = $1 and status not in ('ready', 'declined')`,
+           where user_id = $1 and status not in ('ready', 'declined', 'cancelled')`,
           [userId],
         )
         if (open.rows[0]!.count >= MAX_OPEN) {
           return { errors: { form: `You already have ${MAX_OPEN} requests waiting. We'll get to those first.` } }
         }
         const { rows } = await db.query<{ id: string }>(
-          `insert into node_requests (user_id, form_id, name, purpose, expected_use, data_location)
-           values ($1, $2, $3, $4, $5, $6) returning id`,
-          [userId, form.form_id, data.name, data.purpose, data.expected_use, data.data_location],
+          `insert into node_requests (user_id, form_id, name, purpose, expected_use, data_location, sensitive_data)
+           values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+          [userId, form.form_id, data.name, data.purpose, data.expected_use, data.data_location, data.sensitive_data],
         )
+        await queueNode(db, userId, mode, rows[0]!.id)
         return { id: rows[0]!.id }
       })
     },
