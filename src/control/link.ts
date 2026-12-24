@@ -3,7 +3,7 @@
 import type { Config } from '../config.js'
 import { transaction, type Pool } from '../db.js'
 import type { Mode } from '../payments/types.js'
-import { SiteRequestState } from './contract.js'
+import { SitePaymentTaken, SiteRequestState } from './contract.js'
 import { queueCustomer } from './outbox.js'
 import { signPass } from './sign.js'
 
@@ -103,18 +103,24 @@ export function createControlLink(pool: Pool, config: Config, log: (line: string
     const path = `${PATH}/${row.kind === 'request' ? 'requests' : 'payment'}`
     const { status, answer } = await call('POST', path, row.body, 'request')
     let ok = status === 200 || status === 201
-    // The contract names no answer for a payment, so only a request's is checked
-    if (ok && row.kind === 'request') {
+    if (ok) {
+      const sent = JSON.parse(row.body)
       const state = SiteRequestState.safeParse(answer)
-      ok = state.success && state.data.request_id === JSON.parse(row.body).request_id
+      const taken = SitePaymentTaken.safeParse(answer)
+      ok =
+        row.kind === 'request'
+          ? state.success && state.data.request_id === sent.request_id
+          : taken.success && taken.data.event_id === sent.event_id
     }
     if (ok) {
       downUntil = 0
       await pool.query("update control_outbox set sent_at = now(), body = '{}' where id = $1", [row.id])
       return true
     }
-    if (REFUSED.includes(status)) {
-      const code = codeOf(answer, status)
+    const code = codeOf(answer, status)
+    // Control doesn't know the customer, because it refused their first message. The next request tells it all again
+    const unknown = row.kind === 'payment' && status === 404 && code === 'not_found'
+    if (REFUSED.includes(status) || unknown) {
       await pool.query('update control_outbox set refused = $2, tries = tries + 1 where id = $1', [row.id, code])
       report('refused', row.kind, status, code)
       return true

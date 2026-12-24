@@ -110,8 +110,12 @@ export async function fakeControl() {
     if (!parsed.success) return refuse(422, 'invalid', { fields: parsed.error.issues.map((issue) => issue.path.join('.')) })
     calls.push({ method, path, body })
     if ('event_id' in parsed.data) {
-      payments.set(parsed.data.event_id, parsed.data)
-      return send(200, {})
+      const event = parsed.data
+      if (![...requests.values()].some((request) => request.body.customer_id === event.customer_id)) return refuse(404, 'not_found')
+      const before = payments.get(event.event_id)
+      if (before && JSON.stringify(before) !== JSON.stringify(event)) return refuse(409, 'different')
+      payments.set(event.event_id, event)
+      return send(before ? 200 : 201, { event_id: event.event_id, taken: true })
     }
     const id = parsed.data.request_id
     const known = requests.get(id)

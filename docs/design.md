@@ -28,7 +28,7 @@ Plans are in [plans.ts](../src/plans.ts). Stripe's prices are found by a lookup 
 
 ## MultiPaaS Control
 
-Our private app, where a person reads the requests. It's a separate service, and the two share only the [agreed interface](../src/control/contract.ts) (version 1.1, copied from Control). The site hands over new accounts, node requests and changes of payment, and asks how its requests are going. Each call is signed; Control holds only the public key (`npm run control:key`).
+Our private app, where a person reads the requests. It's a separate service, and the two share only the [agreed interface](../src/control/contract.ts) (version 1.2, copied from Control). The site hands over new accounts, node requests and changes of payment, and asks how its requests are going. Each call is signed; Control holds only the public key (`npm run control:key`).
 
 - **Nothing is lost.** What Control should be told is saved in the same database change as the account, request or payment itself. It waits there while Control is down or not set up, and is sent later, in order for each account. A sent message is emptied, because it holds personal data.
 - **Visitors don't depend on it.** A page waits 2 seconds at most, and not at all for 30 seconds after a failure. Cloud Run runs nothing between visits, so visits also send what waits.

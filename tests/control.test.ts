@@ -137,6 +137,7 @@ describe('what Control is told', () => {
       await site.post('/standin/portal', { answer }, user)
     }
     expect(what()).toEqual(['new_customer', 'payment paid', 'payment paid', 'payment paid', 'payment failed'])
+    expect(posted().slice(1).every((call) => call.body.plan === 'starter')).toBe(true)
     const ends = posted().slice(1).map((call) => Boolean(call.body.payment.ends_at))
     expect(ends).toEqual([false, true, false, false])
     await ask(user)
@@ -257,6 +258,15 @@ describe('what Control is told', () => {
     expect(site.logs.join()).toContain('{"control":"refused","kind":"request","status":422,"code":"invalid"}')
   })
 
+  it("goes on when Control doesn't know the customer of a payment, and tells it all with the next request", async () => {
+    control.behaviour.fail = { status: 422, code: 'invalid', when: (body) => body.kind === 'new_customer' }
+    const user = await site.signUp()
+    await pay(user)
+    expect(await outbox(user.id)).toMatchObject([{ refused: 'invalid' }, { kind: 'payment', refused: 'not_found' }])
+    await ask(user)
+    expect(posted().at(-1)!.body).toMatchObject({ kind: 'new_node', plan: 'starter', payment: { status: 'paid' } })
+  })
+
   it('leaves nothing personal and no key in the logs', async () => {
     const user = await site.signUp()
     control.behaviour.fail = { status: 500, code: 'SECRET CODE' }
@@ -356,7 +366,8 @@ describe('the state from Control', () => {
     const id = await ask(user)
     control.set(id, { state: 'ready', node_url: url })
     const page = await (await site.get(`/nodes/${id}`, user)).text()
-    expect(page).toContain('Ready')
+    // The contract allows only https, so such an answer isn't used at all
+    expect(page).toContain('Received')
     expect(page).not.toContain(url)
   })
 
