@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { createInvite } from '../src/invites.js'
 import { hashing, TooBusy } from '../src/auth.js'
 import { createLimiter } from '../src/limits.js'
+import { cleanUp } from '../src/retention.js'
 import { addressGroup } from '../src/security.js'
 import { nodeForm, PASSWORD, testApp, testDatabase } from './helpers.js'
 
@@ -102,8 +103,7 @@ describe('limits', () => {
     expect(JSON.stringify(rows)).not.toMatch(/example|10\.7|db8/)
     await database.pool.query("update known_sign_ins set at = now() - interval '91 days'")
     expect((await signIn('2001:db8:7:7::1')).status).toBe(429)
-    // A new limiter cleans at once
-    await createLimiter(database.pool, 's'.repeat(32))({ what: 'x', max: 5, seconds: 60 }, 'someone')
+    await cleanUp(database.pool, () => {})
     expect((await database.pool.query('select 1 from known_sign_ins')).rowCount).toBe(0)
   })
 

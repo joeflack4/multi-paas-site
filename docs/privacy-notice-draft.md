@@ -1,6 +1,6 @@
 # Privacy notice: draft
 
-**Not on the site yet.** Claude wrote this from what the site really keeps on 2026-12-24. It isn't legal advice. `[Brackets]` need Joe's answer: the questions are at the end.
+**Not on the site yet.** Claude wrote this from what the site really keeps. It isn't legal advice. `[Brackets]` are still open: see the end.
 
 ---
 
@@ -10,16 +10,16 @@ Last changed: [date]
 
 This says what we keep about you when you use this website, why, and what you can ask for. It's about this website only. A node, your own copy of MultiPaaS, holds your app's data. That needs its own agreement, before any real data goes in.
 
-**Who we are:** [Joe Flack, or the company's name, and an address or country]. Write to [email address] about anything here.
+**Who we are:** Joe Flack, in the United States. Write to [email address] about anything here.
 
 ### What we keep, and why
 
 | What | Why | How long |
 |---|---|---|
-| Your email address | To invite you, sign you in, and write to you about your account and requests | Until your account is deleted. An unused invitation: [30 days after it ends] |
+| Your email address | To invite you, sign you in, and write to you about your account and requests | Until your account is deleted. An invitation: 30 days after it was used or ended |
 | Your password, scrambled so that we can't read it | To sign you in | Until your account is deleted |
-| When you signed in | To keep you signed in, for 7 days at most | [30 days] |
-| Your node requests: the name, what the app does, expected use, where data has to be, and if it's sensitive | To decide if we can help, and to set up your node | Until your account is deleted, or [2 years after the last contact] |
+| When you signed in | To keep you signed in, for 7 days at most | 30 days at most. Only the last time is kept, until your account is deleted, to know when your requests are old |
+| Your node requests: the name, what the app does, expected use, where data has to be, and if it's sensitive | To decide if we can help, and to set up your node | Until your account is deleted, or 2 years after your last sign-in or the last change to the request, unless you still pay for a plan |
 | Your plan, and if it's paid | To give you what you paid for | [As long as tax law asks for payment records] |
 | Codes made from your email and internet address, which we can't read back | To stop people who try passwords or send too much | Up to 90 days |
 | The server's log: your internet address, browser, the pages you opened, and when | To find faults and attacks | 30 days |
@@ -37,7 +37,7 @@ One cookie keeps you signed in. If you choose light or dark, your browser rememb
 - **Google Cloud** runs the website and keeps its log, in the United States.
 - **Neon** keeps the database, in the United States.
 - **Stripe** takes payments, when they're switched on. [Stripe's privacy policy](https://stripe.com/privacy).
-- [**AI tools:** we use Claude, by Anthropic, to help run this website, and it may see your requests. Or: we don't show your data to AI tools.]
+- **Anthropic:** we use its AI tool Claude to help run this website, and it may see your email and your requests.
 
 We may also have to give data to the authorities, if the law requires it. We don't sell your data, and we don't use it for advertising or to train AI models.
 
@@ -47,11 +47,11 @@ Write to [email address] to see what we have about you, correct it, get a copy, 
 
 After something is deleted, it can stay in the database's history for up to 6 hours, and in the server's log for up to 30 days.
 
-[If we accept clients from the European Union or the United Kingdom: we use your data to do what you asked for, and to keep the site safe. You can complain to your country's data protection authority. Your data goes to the United States.]
+**This site is only for clients in the United States.**
 
 ### Safety
 
-Traffic is encrypted, and only [Joe] can reach the database. No website is perfectly safe. If your data is exposed, we tell you [as soon as we can, and within the time the law sets].
+Traffic is encrypted, and only Joe, with the tools he uses, can reach the database. No website is perfectly safe. If your data is exposed, we tell you [as soon as we can, and within the time the law sets].
 
 ### Changes
 
@@ -59,20 +59,22 @@ If we change something that matters to you, we email you first. This site isn't 
 
 ---
 
-## For Joe: seven answers
+## Decided by Joe, 2026-12-23
 
-1. **Who is behind it:** your own name, or a company? The notice has to name someone.
-2. **Which email address** do people write to? The same one as in [issue 6](https://github.com/joeflack4/multi-paas-site/issues/6) is fine.
-3. **Which countries** do you accept clients from? United States only is simplest. The European Union and the United Kingdom add rules, so ask a lawyer first.
-4. **May AI tools see the requests?** If sessions like this one run `scripts/live.sh requests`, then Claude sees them. Say so in the notice, or don't do it.
-5. **How long to keep** old requests, unused invitations and sign-in times? The draft suggests 2 years, 30 days and 30 days.
-6. **How fast do you answer** someone who asks for their data? The draft says 30 days.
-7. **Will a lawyer read it?** Worth it before the first paying client.
+- The notice names Joe himself. It can change to a company later.
+- Clients from the United States only.
+- AI tools such as Claude may see the requests, and the notice says so.
+- Old requests: 2 years. Invitations and sign-in times: 30 days. It has to really happen, so [src/retention.ts](../src/retention.ts) does it each day, with tests.
+
+## For Joe: three answers left
+
+1. **Which email address** do people write to? The same one as in [issue 6](https://github.com/joeflack4/multi-paas-site/issues/6) is fine.
+2. **How fast do you answer** someone who asks for their data? The draft says 30 days.
+3. **Will a lawyer read it?** Worth it before the first paying client, also for how long payment records are kept.
 
 ## Before it goes on the site
 
-These sentences aren't true yet. Claude builds them after your answers:
-
-- [ ] Old sign-in times, unused invitations and old requests are deleted on time. Now they stay
-- [ ] An account can be deleted, at least with a script, also in MultiPaaS Control: [issue 14](https://github.com/joeflack4/multi-paas-site/issues/14)
+- [x] Old sign-in times, invitations and requests are deleted on time
+- [ ] An account can be deleted, at least with a script: [issue 14](https://github.com/joeflack4/multi-paas-site/issues/14)
+- [ ] MultiPaaS Control discards its copies on the same days, before the site is connected to it: [issue 11](https://github.com/joeflack4/multi-paas-site/issues/11)
 - [ ] The notice is a page, linked from the footer and the sign-up form

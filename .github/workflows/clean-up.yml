@@ -1,0 +1,25 @@
+# Each day, asks the live site to discard old data, as the privacy notice promises (src/retention.ts).
+# When it fails, GitHub emails the owner of this workflow.
+name: Discard old data
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  clean-up:
+    if: vars.GCP_PROJECT_NUMBER != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          SITE: https://multipaas-site-${{ vars.GCP_PROJECT_NUMBER }}.${{ vars.GCP_REGION }}.run.app
+        run: |
+          set -euo pipefail
+          for _ in 1 2 3; do
+            # It answers "ok" only if old data was discarded in the last 21 hours
+            if curl -fsS --max-time 60 "$SITE/api/clean-up" | tee answer && grep -q '"ok":true' answer; then exit 0; fi
+            sleep 65
+          done
+          echo "::error::The site didn't discard old data. See src/retention.ts"
+          exit 1

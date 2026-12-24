@@ -65,12 +65,12 @@ export function createAuth(pool: Pool, config: Config) {
       const user = response ? { id: response.user.id, email: response.user.email } : null
       return { user, cookies: headers.getSetCookie() }
     },
-    /** The new cookies, or null when the email or password is wrong */
+    /** The new cookies and who it is, or null when the email or password is wrong */
     async signIn(email: string, password: string) {
       try {
         const body = { email, password }
-        const { headers } = await hashing(() => auth.api.signInEmail({ body, returnHeaders: true }))
-        return headers.getSetCookie()
+        const { headers, response } = await hashing(() => auth.api.signInEmail({ body, returnHeaders: true }))
+        return { cookies: headers.getSetCookie(), userId: response.user.id }
       } catch (error) {
         if (error instanceof APIError && error.statusCode < 500) return null
         throw error

@@ -17,6 +17,7 @@ import type { Standin } from './payments/standin.js'
 import { CheckoutBusy, type Payments } from './payments/types.js'
 import { BadWebhook, handleWebhook } from './payments/webhook.js'
 import { findPlan } from './plans.js'
+import { cleanUp, contact } from './retention.js'
 import { clientAddress, originCheck, securityHeaders, WEBHOOK_PATH } from './security.js'
 import { Overview, Plans, StandInCheckout, StandInPortal } from './views/account.js'
 import { SignIn, SignUp } from './views/auth.js'
@@ -45,7 +46,7 @@ const PUBLIC = fileURLToPath(new URL('../public', import.meta.url))
 const ROUTES = [
   '/', '/guide', '/sign-in', '/sign-up', '/sign-up/open', '/sign-out', '/account', '/account/plan', '/account/checkout',
   '/account/portal', '/nodes/new', '/nodes', '/standin/portal', '/api/health', '/robots.txt', '/favicon.svg',
-  WEBHOOK_PATH,
+  WEBHOOK_PATH, '/api/clean-up',
 ]
 const routeName = (path: string) => {
   if (ROUTES.includes(path)) return path
@@ -151,6 +152,13 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
     }
   })
 
+  // Open to all: it does nothing when it isn't due, and tells nothing but when it last ran
+  app.get('/api/clean-up', async (c) => {
+    const at = await cleanUp(pool, log)
+    const ok = at !== null && Date.now() - at.getTime() < 21 * 3600_000
+    return c.json({ ok, at }, ok ? 200 : 503)
+  })
+
   app.get('/robots.txt', (c) => c.text(`User-agent: *\n${config.searchEngines ? 'Allow' : 'Disallow'}: /\n`))
   app.get('/favicon.svg', serveStatic({ root: PUBLIC, path: 'favicon.svg' }))
   app.use(
@@ -187,14 +195,15 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
       // Others can use this one up, so it doesn't stop an address that the owner has used
       ((await known.has(email, address)) ? null : await limited(c, LIMITS.signInEmail, email))
     if (stop) return stop
-    const cookies =
+    const signed =
       email && password && password.length <= PASSWORD_MAX ? await auth.signIn(email, password) : null
-    if (!cookies) {
+    if (!signed) {
       const errors = { form: 'Wrong email or password.' }
       return send(c, <SignIn page={pageFor(c)} errors={errors} email={email} />, 400)
     }
     await known.add(email, address)
-    forward(c, cookies)
+    await contact(pool, signed.userId)
+    forward(c, signed.cookies)
     return c.redirect('/account', 303)
   })
 
@@ -247,6 +256,7 @@ export function createApp({ config, pool, payments, log = console.log, link = cr
     }
     await known.add(email, address)
     forward(c, account.cookies)
+    await contact(pool, account.userId)
     await link.customer(account.userId, payments.mode)
     return c.redirect('/account', 303)
   })
