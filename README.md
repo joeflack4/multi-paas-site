@@ -47,4 +47,4 @@ The [privacy notice](src/views/privacy.tsx) says what is kept. Change it togethe
 ## More
 
 - [Design, payment and security rules](docs/design.md)
-- [Issues](https://jf4.dev/multi-paas-site-board)
+- [Issues](https://github.com/joeflack4/multi-paas-site/issues). For Joe: the [board](https://jf4.dev/multi-paas-site-board), and the [private board](https://jf4.dev/multi-paas-site-private-board) for security, accounts and business, with its [repo](https://github.com/joeflack4/multi-paas-site-private)
